@@ -3,6 +3,19 @@
 var D = DB, root = document.getElementById('root');
 var db = D.reload(), view = 'dash', q = '', payFilter = 'pending';
 var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+var ICO = {
+  dash: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>',
+  control: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
+  mega: '<path d="M3 11l18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>',
+  tv: '<rect x="2" y="7" width="20" height="15" rx="2"/><path d="M17 2l-5 5-5-5"/>',
+  users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  cash: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/>',
+  tasks: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
+  cog: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/>',
+  gem: '<path d="M6 3h12l4 6-10 13L2 9z"/><path d="M11 3L8 9l4 13 4-13-3-6"/><path d="M2 9h20"/>'
+};
+var ic = function (n) { return '<svg class="ai" viewBox="0 0 24 24" aria-hidden="true">' + ICO[n] + '</svg>'; };
 var r8 = function (x) { return +(+x).toFixed(8); };
 var trim = function (x) { return (+x).toFixed(8).replace(/0+$/, '').replace(/\.$/, '') || '0'; };
 var authed = function () { try { return sessionStorage.getItem('a2z_admin') === '1'; } catch (e) { return false; } };
@@ -22,7 +35,7 @@ function field(label, name, val, type, step) {
 
 /* ---------- login ---------- */
 function login() {
-  root.innerHTML = '<div class="login"><div class="box"><div class="logo">₮</div><h1>A2Z Admin Panel</h1><p>Sign in to control the app</p>' +
+  root.innerHTML = '<div class="login"><div class="box"><div class="logo">' + ic('gem') + '</div><h1>A2Z Admin Panel</h1><p>Sign in to control the app</p>' +
     '<input id="pw" type="password" placeholder="Password" style="margin-bottom:12px" autocomplete="current-password"><button class="btn" style="width:100%" data-a="login">Sign in</button>' +
     '<p style="margin:14px 0 0;font-size:12px">Demo password: <b>admin123</b> (change it in Settings)</p></div></div>';
   var pw = document.getElementById('pw'); pw.focus();
@@ -35,15 +48,15 @@ function doLogin() {
 }
 
 /* ---------- views ---------- */
-var NAV = [['dash', '📊', 'Dashboard'], ['control', '🎛', 'App Control'], ['broadcast', '📣', 'Broadcast'], ['ads', '📺', 'Ads'], ['users', '👥', 'Users'], ['payouts', '💸', 'Payout & Add Fund'], ['tasks', '✅', 'Tasks'], ['settings', '⚙️', 'Settings']];
+var NAV = [['dash', 'dash', 'Dashboard'], ['control', 'control', 'App Control'], ['broadcast', 'mega', 'Broadcast'], ['ads', 'tv', 'Ads'], ['users', 'users', 'Users'], ['payouts', 'cash', 'Payout & Add Fund'], ['tasks', 'tasks', 'Tasks'], ['settings', 'cog', 'Settings']];
 function render() {
   if (!authed()) return login();
   db = D.reload();
-  var pend = db.payouts.filter(function (p) { return p.status === 'pending'; }).length;
+  var pend = db.payouts.filter(function (p) { return p.status === 'pending'; }).length + db.deposits.filter(function (p) { return p.status === 'pending'; }).length;
   var body = { dash: vDash, control: vControl, broadcast: vBroadcast, ads: vAds, users: vUsers, payouts: vPayouts, tasks: vTasks, settings: vSettings }[view]();
-  root.innerHTML = '<div class="layout"><aside><div class="brand"><i>₮</i>A2Z Admin</div>' +
-    NAV.map(function (n) { return '<button class="nav ' + (view === n[0] ? 'on' : '') + '" data-a="nav" data-v="' + n[0] + '">' + n[1] + ' ' + n[2] + (n[0] === 'payouts' && pend ? '<span class="n">' + pend + '</span>' : '') + '</button>'; }).join('') +
-    '<div class="sp"></div><button class="nav" data-a="logout">🚪 Sign out</button></aside><main>' + body + '</main></div>';
+  root.innerHTML = '<div class="layout"><aside><div class="brand"><i>' + ic('gem') + '</i>A2Z Admin</div>' +
+    NAV.map(function (n) { return '<button class="nav ' + (view === n[0] ? 'on' : '') + '" data-a="nav" data-v="' + n[0] + '">' + ic(n[1]) + n[2] + (n[0] === 'payouts' && pend ? '<span class="n">' + pend + '</span>' : '') + '</button>'; }).join('') +
+    '<div class="sp"></div><button class="nav" data-a="logout">' + ic('out') + 'Sign out</button></aside><main>' + body + '</main></div>';
 }
 
 function vDash() {
@@ -58,7 +71,7 @@ function vDash() {
   var recent = all.slice().sort(function (a, b) { return b.created - a.created; }).slice(0, 6).map(function (u) { return '<div class="trow"><div><b>' + esc(u.name) + '</b><small class="mono">' + esc(u.id) + '</small></div><span>' + trim(u.balance) + ' ' + c + '</span></div>'; }).join('');
   return '<h2>Dashboard</h2><p class="hint">Live overview of your app</p><div class="grid">' +
     st(us.length, 'Real users (' + all.length + ' incl. demo)') + st(miners, 'Active miners') + st(trim(bal) + ' ' + c, 'Total user balance') +
-    st(pend.length, 'Pending payouts · ' + trim(pendAmt) + ' ' + c) + st(trim(paid) + ' ' + c, 'Total paid out') +
+    st(pend.length, 'Pending payouts · ' + trim(pendAmt) + ' ' + c) + st(trim(paid) + ' ' + c, 'Total paid out') + st(db.deposits.filter(function (d) { return d.status === 'pending'; }).length, 'Pending add-fund requests') +
     st(all.reduce(function (a, u) { return a + u.invites; }, 0), 'Total invites') + '</div><div class="panel"><h3>Newest users</h3>' + (recent || '<p class="hint">No users yet</p>') + '</div>';
 }
 
@@ -113,9 +126,15 @@ function vPayouts() {
       (p.status === 'pending' ? '<div class="acts"><button class="btn sm ok" data-a="approve" data-id="' + p.id + '">Mark paid</button><button class="btn sm bad" data-a="reject" data-id="' + p.id + '">Reject</button></div>' : '') + '</td></tr>';
   }).join('') || '<tr><td colspan="6" class="hint">No payouts</td></tr>';
   var funds = db.funds.slice(0, 10).map(function (f) { return '<div class="trow"><div><b>' + esc(f.name) + '</b><small>' + esc(f.note || '') + ' · ' + new Date(f.time).toLocaleString() + '</small></div><b>' + (f.amount >= 0 ? '+' : '') + trim(f.amount) + ' ' + c + '</b></div>'; }).join('');
+  var dep = db.deposits.filter(function (d) { return payFilter === 'all' || d.status === payFilter; }).map(function (d) {
+    return '<tr><td>' + new Date(d.time).toLocaleString() + '</td><td><b>' + esc(d.name) + '</b><div class="mono">' + esc(d.uid) + '</div></td><td><b>' + trim(d.amount) + ' ' + c + '</b></td><td>' + esc(d.network) + '<div class="mono">' + esc(d.txid) + '</div></td><td><span class="tag ' + d.status + '">' + d.status + '</span></td><td>' +
+      (d.status === 'pending' ? '<div class="acts"><button class="btn sm ok" data-a="depOk" data-id="' + d.id + '">Approve</button><button class="btn sm bad" data-a="depNo" data-id="' + d.id + '">Reject</button></div>' : '') + '</td></tr>';
+  }).join('') || '<tr><td colspan="6" class="hint">No add-fund requests</td></tr>';
   return '<h2>Payout &amp; Add Fund</h2><p class="hint">Approve withdrawals and credit balances manually</p>' +
     '<div class="warn">Marking a payout as paid only updates the record here. Send the real USDT yourself from your wallet first.</div>' +
-    '<div class="panel"><div class="acts" style="margin-bottom:12px">' + ['pending', 'paid', 'rejected', 'all'].map(function (f) { return '<button class="btn sm ' + (payFilter === f ? '' : 'sec') + '" data-a="pf" data-v="' + f + '">' + f + '</button>'; }).join('') + '</div><div class="scroll"><table class="tbl"><thead><tr><th>Time</th><th>User</th><th>Amount</th><th>Address</th><th>Status</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></div>' +
+    '<div class="panel"><div class="acts">' + ['pending', 'paid', 'rejected', 'all'].map(function (f) { return '<button class="btn sm ' + (payFilter === f ? '' : 'sec') + '" data-a="pf" data-v="' + f + '">' + f + '</button>'; }).join('') + '</div></div>' +
+    '<div class="panel"><h3>Add fund requests</h3><div class="scroll"><table class="tbl"><thead><tr><th>Time</th><th>User</th><th>Amount</th><th>Network / TXID</th><th>Status</th><th></th></tr></thead><tbody>' + dep + '</tbody></table></div></div>' +
+    '<div class="panel"><h3>Payout requests</h3><div class="scroll"><table class="tbl"><thead><tr><th>Time</th><th>User</th><th>Amount</th><th>Address</th><th>Status</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></div>' +
     '<div class="panel"><h3>Add fund to a user</h3><div class="form" id="fundForm"><label class="f"><span>User ID</span><input name="uid" list="ul" placeholder="start typing a name or id"></label><datalist id="ul">' + users().map(function (u) { return '<option value="' + esc(u.id) + '">' + esc(u.name) + '</option>'; }).join('') + '</datalist>' +
     field('Amount (' + db.settings.currency + ')', 'amount', '', 'number', 'any') + field('Note', 'note', '') + '</div><button class="btn" style="margin-top:12px" data-a="addFund">Add fund</button></div>' +
     '<div class="panel"><h3>Recent fund log</h3>' + (funds || '<p class="hint">Nothing yet</p>') + '</div>';
@@ -135,7 +154,7 @@ function vSettings() {
     field('App name', 'appName', s.appName) + field('App currency', 'currency', s.currency) +
     field('Reward per minute (mining)', 'perMinute', s.perMinute, 'number', 'any') + field('Reward per invite', 'perInvite', s.perInvite, 'number', 'any') +
     field('Mining session (hours)', 'sessionHours', s.sessionHours, 'number', 'any') + field('Min. amount to convert', 'minConvert', s.minConvert, 'number', 'any') +
-    field('Min. withdrawal', 'minWithdraw', s.minWithdraw, 'number', 'any') + field('Bot / Mini App link', 'botLink', s.botLink) + field('Admin password', 'adminPass', s.adminPass) +
+    field('Min. withdrawal', 'minWithdraw', s.minWithdraw, 'number', 'any') + field('Bot / Mini App link', 'botLink', s.botLink) + field('Deposit address (shown in Add Fund)', 'depositAddress', s.depositAddress) + field('Deposit network label', 'depositNetwork', s.depositNetwork) + field('Admin password', 'adminPass', s.adminPass) +
     '</div><button class="btn" style="margin-top:14px" data-a="saveSet">Save settings</button></div>' +
     '<div class="warn">Demo mode stores data in this browser only. Before launch, connect Supabase (see README) and replace this password with real admin authentication.</div>';
 }
@@ -172,6 +191,8 @@ document.addEventListener('click', function (e) {
     case 'pf': payFilter = b.dataset.v; render(); break;
     case 'approve': mut(function (d) { var p = d.payouts.filter(function (x) { return x.id === id; })[0]; if (p) p.status = 'paid'; }, 'Marked as paid'); break;
     case 'reject': mut(function (d) { var p = d.payouts.filter(function (x) { return x.id === id; })[0]; if (p && p.status === 'pending') { p.status = 'rejected'; if (d.users[p.uid]) d.users[p.uid].balance = r8(d.users[p.uid].balance + p.amount); } }, 'Rejected & refunded'); break;
+    case 'depOk': mut(function (d) { var p = d.deposits.filter(function (x) { return x.id === id; })[0]; if (p && p.status === 'pending' && d.users[p.uid]) { p.status = 'paid'; d.users[p.uid].balance = r8(d.users[p.uid].balance + p.amount); d.funds.unshift({ id: D.uid(), uid: p.uid, name: p.name, amount: p.amount, note: 'Deposit ' + p.txid, time: Date.now() }); } }, 'Deposit approved and credited'); break;
+    case 'depNo': mut(function (d) { var p = d.deposits.filter(function (x) { return x.id === id; })[0]; if (p && p.status === 'pending') p.status = 'rejected'; }, 'Deposit rejected'); break;
     case 'addFund':
       var f = rowVals(document.getElementById('fundForm'));
       if (!db.users[f.uid]) return toast('User ID not found'); if (!f.amount) return toast('Enter an amount');

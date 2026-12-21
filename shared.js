@@ -12,6 +12,7 @@
         perMinute: 0.00001, perInvite: 0.05,
         sessionHours: 24, minConvert: 0.0005, minWithdraw: 1,
         botLink: 'https://t.me/YourBot/app',
+        depositAddress: '', depositNetwork: 'TRC20',
         forceJoin: true, maintenance: false,
         features: { mining: true, game: true, tasks: true, invite: true },
         adminPass: 'admin123'
@@ -28,7 +29,7 @@
       ads: [
         { id: 'a1', title: 'Your ad here', text: 'Promote your project to thousands of miners', link: 'https://t.me/telegram', active: true }
       ],
-      broadcasts: [], users: {}, payouts: [], funds: []
+      broadcasts: [], users: {}, payouts: [], funds: [], deposits: []
     };
   }
 
@@ -65,7 +66,7 @@
     else {
       d.settings = Object.assign({}, base.settings, d.settings);
       d.settings.features = Object.assign({}, base.settings.features, d.settings.features);
-      ['channels', 'tasks', 'ads', 'broadcasts', 'payouts', 'funds'].forEach(function (k) { if (!Array.isArray(d[k])) d[k] = base[k]; });
+      ['channels', 'tasks', 'ads', 'broadcasts', 'payouts', 'funds', 'deposits'].forEach(function (k) { if (!Array.isArray(d[k])) d[k] = base[k]; });
       if (!d.users) d.users = {};
     }
     return d;
