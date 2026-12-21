@@ -1,1 +1,29 @@
-# BimboApp
+# A2Z Airdrop: Telegram Mini App + Admin Panel
+
+## Files
+- `index.html`, `app.css`, `app.js`: user app (Telegram / iOS style, 8 languages)
+- `admin/`: A2Z Admin Panel (open `/admin/`)
+- `shared.js`: data layer
+- `supabase/schema.sql`: database tables and secure functions
+
+## Current mode: DEMO
+`shared.js` keeps data in the browser's localStorage. That lets you try everything now, and the app and admin sync with each other **in the same browser only**. Real users on different phones will not share data until you connect Supabase.
+
+Open `index.html`, play through language, join channels, mining and tasks. Open `/admin/` (password `admin123`, change it in Settings) in another tab to change rates, add tasks, broadcast and so on.
+
+## Go live (Cloudflare + Supabase)
+1. Push this folder to a GitHub repository.
+2. Cloudflare Pages: connect the repo, build command empty, output directory `/`. You get an `https://...pages.dev` URL.
+3. Supabase: create a project, run `supabase/schema.sql` in the SQL Editor.
+4. Create an admin user in Authentication, then insert its id into the `admins` table (last comment in the schema).
+5. Replace the localStorage calls in `shared.js` with Supabase calls (`get_public_config`, `start_mining`, `convert_pending`, `claim_task`, `request_withdraw`, `register_user`, `leaderboard`). Use the project URL and publishable (anon) key in environment variables, never the service role key in front-end code.
+6. Telegram: in @BotFather create a bot, then `/newapp` and set the Cloudflare URL as the Mini App link. Put that link in Admin, Settings, Bot link.
+7. Replace the demo password login in `admin/` with Supabase Auth sign-in.
+
+## Before real money is involved
+- **User identity must be verified server-side.** In the schema, functions trust the `p_user` id sent by the client. Add a Supabase Edge Function that validates Telegram `initData` (HMAC with your bot token) and calls these functions with the service role, then revoke anon execute (instructions in the schema).
+- **Channel join is not verified** right now: the app only checks that the user tapped each link. Real verification needs the bot to call `getChatMember` on each channel (bot must be an admin of the channel), done in an Edge Function.
+- **Task claims** use a 6 second wait only. Link-open tasks can't be proven client-side.
+- **Payouts** are manual: Mark paid only changes the record. Send the USDT yourself.
+- Rewards per minute and per invite are set in Admin, Settings. Make sure the numbers fit your budget, since invite and mining rewards are paid out as real balance.
+- Game and other features show "Coming soon" as requested.
