@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: a2z-bot
+    runtime: node
+    plan: free
+    rootDir: bot
+    buildCommand: "true"
+    startCommand: node server.js
+    healthCheckPath: /
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: WEBAPP_URL
+        value: https://bimboapp.deshiearnofficial.workers.dev/
+      - key: WEBHOOK_SECRET
+        generateValue: true
