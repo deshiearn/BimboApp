@@ -45,6 +45,10 @@ var ICO = {
   play: '<path d="M6 4l14 8-14 8z"/>',
   stop: '<rect x="5" y="5" width="14" height="14" rx="2"/>',
   swap: '<path d="M17 3l4 4-4 4"/><path d="M3 7h18"/><path d="M7 21l-4-4 4-4"/><path d="M21 17H3"/>',
+  star: '<path d="M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/>',
+  help: '<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
+  trend: '<path d="M22 7l-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/>',
+  cal: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
   info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>'
 };
 var ic = function (n, c) { return '<svg class="i ' + (c || '') + '" viewBox="0 0 24 24" aria-hidden="true">' + ICO[n] + '</svg>'; };
@@ -166,28 +170,49 @@ function renderTab() {
 }
 function off() { return '<div class="card empty rise">' + ic('lock', 'big') + '<br>' + t('off') + '</div>'; }
 
-function miningCard(u) {
-  var s = db.settings, c = esc(s.currency), on = u.mining.active, pm = s.perMinute;
-  function stat(l, v) { return '<div class="ms"><small>' + l + '</small><b>' + trim(v) + '</b></div>'; }
-  return '<section class="card mine ' + A() + '" style="--d:.06s">' +
-    '<div class="mh"><div class="mt">' + ic('gem') + '<span>' + t('mining') + '</span></div><span class="stt ' + (on ? 'on' : '') + '" id="stt"><i></i>' + (on ? t('st_active') : t('st_idle')) + '</span></div>' +
-    '<div class="orbwrap ' + (on ? 'on' : '') + '"><svg class="ring" viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2aabee"/><stop offset="1" stop-color="#7c5cff"/></linearGradient></defs><circle class="trk" cx="60" cy="60" r="54"/><circle id="ring" class="prg" cx="60" cy="60" r="54" stroke-dasharray="339.3" stroke-dashoffset="339.3"/></svg>' +
-    '<div class="orb">' + ic('gem') + '</div></div>' +
-    '<div class="mlbl">' + t('pending') + '</div><div class="mval"><span id="pend">' + fmt(u.pending, 8) + '</span> <small>' + c + '</small></div>' +
+function level(u) { return 1 + Math.floor(u.invites / 5); }
+function incParts(v) { var s = (+v).toFixed(9), i = s.indexOf('.'); return [s.slice(0, i + 5), s.slice(i + 5)]; }
+function incVal(u) {
+  var m = u.mining, v = u.pending;
+  if (m.active) v += db.settings.perMinute * Math.min(1, Math.max(0, (Date.now() - m.lastTick) / 60000));
+  return v;
+}
+function incomeCard(u) {
+  var s = db.settings, c = esc(s.currency), on = u.mining.active, pm = s.perMinute, p = incParts(incVal(u));
+  function chip(icon, v, l) { return '<span class="chip">' + ic(icon, 'sm') + '<b>' + trim(v) + '</b><small>' + l + '</small></span>'; }
+  return '<section class="card inc ' + A() + '" style="--d:.04s">' +
+    '<div class="irow"><div class="tb2"><span class="cur">' + ic('gem') + '</span><div><small>' + t('balance') + '</small><b><span id="bal">' + fmt(u.balance, 6) + '</span> ' + c + '</b></div></div>' +
+    '<span class="lvl">' + ic('star', 'sm') + t('level') + ' ' + level(u) + '</span></div>' +
+    '<div class="irow wrap">' + chip('clock', pm * 60, t('hr')) + chip('cal', pm * 1440, t('day')) + chip('trend', pm * 43200, t('month')) + '</div>' +
+    '<div class="ihead"><span class="u">' + t('income') + ' · ' + c + '</span><span class="stt ' + (on ? 'on' : '') + '" id="stt"><i></i>' + (on ? t('st_active') : t('st_idle')) + '</span></div>' +
+    '<div class="incnum"><span id="incA">' + p[0] + '</span><span class="dim" id="incB">' + p[1] + '</span></div>' +
+    '<div class="irow gap"><button class="lime" data-a="convert">' + ic('trend') + t('claim_profit') + '</button><button class="dark" data-a="how">' + ic('help') + t('how_earn') + '</button></div>' +
+    '<p class="ihint">' + t('hint_inc', { r: trim(pm) + ' ' + s.currency }) + '</p>' +
     '<div class="prog"><div class="bar"><i id="bar"></i></div><div class="pl"><span id="elp">' + (on ? '' : t('ready')) + '</span><span id="left">' + s.sessionHours + 'h</span></div></div>' +
-    '<div class="mstats">' + stat(t('rate_min'), pm) + stat(t('rate_hour'), pm * 60) + stat(t('est_day'), pm * 1440) + '</div>' +
-    (on ? '<button class="cta stopb" data-a="stop">' + ic('stop') + t('stop') + '</button>' : '<button class="cta" data-a="mine">' + ic('zap') + t('start') + '</button>') +
-    '<button class="cta ghost" data-a="convert">' + ic('swap') + t('convert') + '</button></section>';
+    (on ? '<button class="mbtn stop" data-a="stop">' + ic('stop') + t('stop') + '</button>' : '<button class="mbtn" data-a="mine">' + ic('zap') + t('start') + '</button>') +
+    '</section>';
+}
+function bars(on) { return '<div class="bars ' + (on ? 'on' : '') + '">' + [38, 55, 44, 70, 52, 86, 64].map(function (h, i) { return '<i style="height:' + h + '%;--i:' + i + '"></i>'; }).join('') + '</div>'; }
+function twoCards(u) {
+  var s = db.settings, c = esc(s.currency), on = u.mining.active;
+  return '<div class="duo ' + A() + '" style="--d:.1s">' +
+    '<div class="bc pc"><div class="bi">' + ic('gem') + '</div><small>' + t('pending') + '</small><b><span id="pbal">' + fmt(u.pending, 6) + '</span></b><span class="rate">' + trim(s.perMinute * 1440) + ' ' + c + ' / ' + t('day') + '</span>' + bars(on) + '</div>' +
+    '<div class="bc mc"><div class="bi">' + ic('wallet') + '</div><small>' + t('balance') + '</small><b>' + fmt(u.balance, 6) + '</b><span class="rate">' + c + '</span>' + bars(false) + '</div></div>' +
+    '<div class="duo btns ' + A() + '" style="--d:.14s"><button class="blue" data-a="wadd">' + ic('down') + t('add_fund') + '</button><button class="lime" data-a="wpay">' + ic('up') + t('payout') + '</button></div>';
 }
 
 function viewHome(u) {
-  var s = db.settings, c = esc(s.currency), F = s.features;
+  var s = db.settings, F = s.features;
   var ad = db.ads.filter(function (a) { return a.active; })[0];
-  return '<section class="card bal ' + A() + '"><div class="lbl">' + t('balance') + '</div><div class="big"><span id="bal">' + fmt(u.balance, 6) + '</span><small>' + c + '</small></div>' +
-    '<button class="pill" data-a="wallet">' + ic('wallet') + t('wallet') + '</button></section>' +
-    (F.mining ? miningCard(u) : '') +
-    (F.game ? '<section class="card game ' + A() + '" style="--d:.12s"><div class="gi">' + ic('game') + '</div><div style="flex:1"><b>' + t('game') + '</b><small>' + t('game_s') + '</small></div><span class="badge">' + ic('lock') + t('soon') + '</span></section>' : '') +
-    (ad ? '<a class="card ad ' + A() + '" style="--d:.18s" data-a="ad" data-v="' + esc(ad.link) + '"><span class="tag">' + t('ad') + '</span><div style="flex:1"><b>' + esc(ad.title) + '</b><small>' + esc(ad.text) + '</small></div>' + ic('chev', 'go') + '</a>' : '');
+  return (F.mining ? incomeCard(u) + twoCards(u) : '') +
+    (F.game ? '<section class="card game ' + A() + '" style="--d:.18s"><div class="gi">' + ic('game') + '</div><div style="flex:1"><b>' + t('game') + '</b><small>' + t('game_s') + '</small></div><span class="badge">' + ic('lock') + t('soon') + '</span></section>' : '') +
+    (ad ? '<a class="card ad ' + A() + '" style="--d:.22s" data-a="ad" data-v="' + esc(ad.link) + '"><span class="tag">' + t('ad') + '</span><div style="flex:1"><b>' + esc(ad.title) + '</b><small>' + esc(ad.text) + '</small></div>' + ic('chev', 'go') + '</a>' : '');
+}
+function howSheet() {
+  var rows = [['zap', 'how_1'], ['trend', 'how_2'], ['gift', 'how_3']].map(function (r, i) {
+    return '<div class="trow"><div class="ti">' + ic(r[0]) + '</div><div class="tt"><b>' + (i + 1) + '. ' + t(r[1]) + '</b></div></div>';
+  }).join('');
+  sheet('<h3>' + t('how_t') + '</h3><div class="list">' + rows + '</div><button class="cta" data-a="close">' + t('cont') + '</button>');
 }
 
 function viewTasks(u) {
@@ -229,7 +254,7 @@ function viewSettings(u) {
     srow('globe', '#0a84ff', t('lang'), '<span class="sv">' + cur[2] + '</span>' + ic('chev', 'go'), 'openLang') + '</div>' +
     '<h4 class="sec">' + t('theme') + '</h4><div class="list ' + A() + '" style="--d:.1s;padding:14px 0 0"><div class="seg">' +
     [['light', 'sun', t('light')], ['dark', 'moon', t('dark')], ['system', 'phone', t('system')]].map(function (x) { return '<button class="' + (u.theme === x[0] ? 'on' : '') + '" data-a="theme" data-v="' + x[0] + '">' + ic(x[1]) + x[2] + '</button>'; }).join('') +
-    '</div></div><div class="ver">' + esc(db.settings.appName) + ' · v1.1</div>';
+    '</div></div><div class="ver">' + esc(db.settings.appName) + ' · v1.2</div>';
 }
 
 /* ---------- sheets ---------- */
@@ -307,23 +332,26 @@ function confetti() {
 function live(noRender) {
   var u = me(); if (!u || !u.lang) return;
   if (due(u)) { var was = u.mining.active; mut(tick); u = me(); if (!noRender && was && !u.mining.active && ui.tab === 'home') { renderTab(); return; } }
-  var p = $('#pend');
-  if (p) {
-    p.textContent = fmt(u.pending, 8); var b = $('#bal'); if (b) b.textContent = fmt(u.balance, 6);
-    var ring = $('#ring'), left = $('#left'), bar = $('#bar'), elp = $('#elp'), m = u.mining, total = db.settings.sessionHours * 3600e3;
+  var b = $('#bal'); if (b) b.textContent = fmt(u.balance, 6);
+  var pb = $('#pbal'); if (pb) pb.textContent = fmt(u.pending, 6);
+  var bar = $('#bar');
+  if (bar) {
+    var left = $('#left'), elp = $('#elp'), m = u.mining, total = db.settings.sessionHours * 3600e3;
     if (m.active) {
-      var frac = Math.min(1, (Date.now() - m.lastTick) / 60000); ring.style.strokeDashoffset = (339.3 * (1 - frac)).toFixed(1);
       var el = Math.min(total, Date.now() - m.start);
       bar.style.width = (el / total * 100).toFixed(2) + '%';
       elp.textContent = hms(el) + ' ' + t('elapsed'); left.textContent = hms(total - el) + ' ' + t('left');
-    } else { ring.style.strokeDashoffset = 339.3; bar.style.width = '0%'; left.textContent = db.settings.sessionHours + 'h'; }
+    } else { bar.style.width = '0%'; left.textContent = db.settings.sessionHours + 'h'; }
   }
+  incTick();
   if (ui.tab === 'tasks') {
     var pend = db.tasks.some(function (k) { var st = u.tasks[k.id]; return st && st.state === 'started' && Date.now() - st.at < 7000; });
     if (pend && !noRender) renderTab();
   }
 }
 setInterval(function () { live(); }, 1000);
+function incTick() { var A_ = $('#incA'); if (!A_) return; var u = me(); if (!u) return; var p = incParts(incVal(u)); A_.textContent = p[0]; $('#incB').textContent = p[1]; }
+setInterval(incTick, 100);
 
 /* ---------- admin-change polling + broadcast ---------- */
 function signature() { var u = me(); return JSON.stringify([db.settings, db.channels, db.tasks, db.ads, db.broadcasts.length, u.banned]); }
@@ -366,6 +394,9 @@ document.addEventListener('click', function (e) {
     case 'openLang': sheet('<h3>' + t('lang') + '</h3><div class="list">' + langList('setLang', me().lang) + '</div>'); break;
     case 'setLang': mut(function (u) { u.lang = v; }); closeSheet(); render(); break;
     case 'wallet': walletSheet(); break;
+    case 'wadd': ui.wtab = 'add'; walletSheet(); break;
+    case 'wpay': ui.wtab = 'pay'; walletSheet(); break;
+    case 'how': howSheet(); break;
     case 'wtab': ui.wtab = v; walletSheet(); break;
     case 'history': historySheet(); break;
     case 'saveWallet': mut(function (u) { u.wallet = { address: $('#w_addr').value.trim(), network: $('#w_net').value }; }); toast(t('saved')); break;

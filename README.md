@@ -27,3 +27,9 @@ Open `index.html`, play through language, join channels, mining and tasks. Open 
 - **Payouts** are manual: Mark paid only changes the record. Send the USDT yourself.
 - Rewards per minute and per invite are set in Admin, Settings. Make sure the numbers fit your budget, since invite and mining rewards are paid out as real balance.
 - Game and other features show "Coming soon" as requested.
+
+## v1.2 notes
+- Home: income hero (live ticking income, hr/day/month rates, Claim profit, How to earn), Mining and Balance cards, Add fund / Payout buttons.
+- Wallet: Add Fund and Payout tabs, History icon in the corner. Admin sets the deposit address and approves add-fund requests.
+- No emojis anywhere; all icons are inline SVG.
+- Files served by Cloudflare: index.html, app.css, app.js, i18n.js, shared.js, admin/*.
