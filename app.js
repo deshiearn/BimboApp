@@ -234,7 +234,7 @@ function viewTasks(u) {
 
 function viewInvite(u) {
   if (!db.settings.features.invite) return off();
-  var s = db.settings, c = esc(s.currency), link = s.botLink + (s.botLink.indexOf('?') < 0 ? '?' : '&') + 'startapp=ref_' + u.id;
+  var s = db.settings, c = esc(s.currency), link = refUrl(u.id);
   var arr = Object.keys(db.users).map(function (k) { return db.users[k]; }).filter(function (x) { return !x.banned; }).sort(function (a, b) { return b.invites - a.invites; });
   var rank = arr.findIndex(function (x) { return x.id === u.id; }) + 1;
   function row(x, i, me_) { return '<div class="rrow ' + (me_ ? 'me' : '') + '"><div class="rk r' + (i < 3 ? i + 1 : 0) + '">' + (i + 1) + '</div>' + av(x, 'sm') + '<div class="nm">' + esc(x.name) + (me_ ? ' · ' + t('you') : '') + '</div><div class="ct">' + x.invites + ' <small>' + t('invs') + '</small></div></div>'; }
@@ -447,7 +447,12 @@ function doDeposit() {
   mut(function (x) { db.deposits.unshift({ id: D.uid(), uid: x.id, name: x.name, amount: amt, network: net, txid: tx, status: 'pending', time: Date.now() }); });
   toast(t('dep_sent')); historySheet();
 }
-function refLink() { var s = db.settings; return s.botLink + (s.botLink.indexOf('?') < 0 ? '?' : '&') + 'startapp=ref_' + me().id; }
+// https://t.me/<bot> -> ?start=ref_ID (the bot opens the app); https://t.me/<bot>/<app> -> ?startapp=ref_ID
+function refUrl(id) {
+  var b = String(db.settings.botLink || '').split('?')[0].replace(/\/$/, '');
+  return b + (/t\.me\/[^\/]+\/[^\/]+$/.test(b) ? '?startapp=' : '?start=') + 'ref_' + id;
+}
+function refLink() { return refUrl(me().id); }
 function copyText(l, msg) {
   if (!l) return;
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(l).then(function () { toast(msg); }, function () { toast(l); });

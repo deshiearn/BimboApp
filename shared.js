@@ -11,7 +11,7 @@
         appName: 'A2Z Airdrop', currency: 'USDT',
         perMinute: 0.00001, perInvite: 0.05,
         sessionHours: 24, minConvert: 0.0005, minWithdraw: 1,
-        botLink: 'https://t.me/YourBot/app',
+        botLink: 'https://t.me/BimboRichBot',
         depositAddress: '', depositNetwork: 'TRC20',
         forceJoin: true, maintenance: false,
         features: { mining: true, game: true, tasks: true, invite: true },
@@ -67,6 +67,7 @@
       d.settings = Object.assign({}, base.settings, d.settings);
       d.settings.features = Object.assign({}, base.settings.features, d.settings.features);
       ['channels', 'tasks', 'ads', 'broadcasts', 'payouts', 'funds', 'deposits'].forEach(function (k) { if (!Array.isArray(d[k])) d[k] = base[k]; });
+      if (/YourBot/i.test(d.settings.botLink || '')) d.settings.botLink = base.settings.botLink;
       if (!d.users) d.users = {};
     }
     return d;

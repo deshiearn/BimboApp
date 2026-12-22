@@ -93,7 +93,8 @@ function vBroadcast() {
   var list = db.broadcasts.slice().reverse().map(function (b) {
     return '<div class="trow"><div><b>' + esc(b.title) + '</b><small>' + esc(b.body) + '</small><small>' + new Date(b.time).toLocaleString() + '</small></div><button class="btn sm bad" data-a="delBc" data-id="' + b.id + '">Delete</button></div>';
   }).join('');
-  return '<h2>Broadcast System</h2><p class="hint">Send an in-app message. Users see it as a popup (if notifications are on) and in the bell inbox.</p>' +
+  return '<h2>Broadcast System</h2><p class="hint">Send to every Telegram user of the bot, or show an in-app popup.</p>' + (window.TGB ? window.TGB.html() : '') +
+    '<h3 class="sub">In-app popup</h3><p class="hint">Users see it as a popup (if notifications are on) and in the bell inbox.</p>' +
     '<div class="panel"><div id="bcForm"><label class="f"><span>Title</span><input id="bc_t" placeholder="New task available!"></label><label class="f" style="display:block;margin-top:12px"><span>Message</span><textarea id="bc_b"></textarea></label></div><button class="btn" style="margin-top:12px" data-a="send">Send to all users</button></div>' +
     '<div class="panel"><h3>History</h3>' + (list || '<p class="hint">Nothing sent yet</p>') + '</div>';
 }

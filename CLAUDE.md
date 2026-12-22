@@ -6,7 +6,7 @@ Whenever code is pushed to GitHub, deploy the same files to Cloudflare in the sa
 
 - Cloudflare account: deshiearnofficial@gmail.com (id 334d4ba417c939153891bb2d16f190a8)
 - Worker (static assets): `bimboapp`, URL https://bimboapp.deshiearnofficial.workers.dev/ (admin at `/admin/`)
-- Served files: index.html, app.css, app.js, i18n.js, shared.js, admin/index.html, admin/admin.css, admin/admin.js
+- Served files: index.html, app.css, app.js, i18n.js, shared.js, admin/index.html, admin/admin.css, admin/admin.js, admin/broadcast.js
   (README.md, CLAUDE.md, supabase/, bot/, render.yaml, server.js are not served; changes there need no Cloudflare deploy)
 
 ### Deploy steps (Cloudflare MCP: `execute`)

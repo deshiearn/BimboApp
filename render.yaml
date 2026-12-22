@@ -14,3 +14,9 @@ services:
         value: https://bimboapp.deshiearnofficial.workers.dev/
       - key: WEBHOOK_SECRET
         generateValue: true
+      - key: ADMIN_KEY
+        generateValue: true
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_KEY
+        sync: false

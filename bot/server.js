@@ -7,6 +7,9 @@ const APP_URL = (process.env.WEBAPP_URL || 'https://bimboapp.deshiearnofficial.w
 const SECRET = process.env.WEBHOOK_SECRET || 'change-me';
 const PUBLIC_URL = process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL; // Render sets RENDER_EXTERNAL_URL
 const PORT = process.env.PORT || 10000;
+const ADMIN_KEY = process.env.ADMIN_KEY || '';
+const SB_URL = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+const SB_KEY = process.env.SUPABASE_SERVICE_KEY || '';
 if (!TOKEN) { console.error('BOT_TOKEN is missing'); process.exit(1); }
 
 const API = 'https://api.telegram.org/bot' + TOKEN + '/';
@@ -15,6 +18,123 @@ async function tg(method, body) {
   const j = await r.json().catch(() => ({}));
   if (!j.ok) console.error('tg error', method, j.description);
   return j;
+}
+
+// ---------- user storage (Supabase REST; falls back to memory, which is lost on restart) ----------
+const mem = new Map();
+const useDb = !!(SB_URL && SB_KEY);
+const sbH = { apikey: SB_KEY, authorization: 'Bearer ' + SB_KEY, 'content-type': 'application/json' };
+async function saveUser(u) {
+  const row = Object.assign({ last_seen: new Date().toISOString() }, u);
+  if (!useDb) { mem.set(row.chat_id, Object.assign(mem.get(row.chat_id) || { active: true }, row)); return; }
+  try {
+    const r = await fetch(SB_URL + '/rest/v1/bot_users?on_conflict=chat_id', { method: 'POST', headers: Object.assign({ prefer: 'resolution=merge-duplicates,return=minimal' }, sbH), body: JSON.stringify(row) });
+    if (!r.ok) console.error('saveUser', r.status, await r.text());
+  } catch (e) { console.error('saveUser', e.message); }
+}
+async function setActive(chatId, active) {
+  if (!useDb) { const o = mem.get(chatId); if (o) o.active = active; return; }
+  try { await fetch(SB_URL + '/rest/v1/bot_users?chat_id=eq.' + chatId, { method: 'PATCH', headers: sbH, body: JSON.stringify({ active }) }); } catch (e) { console.error('setActive', e.message); }
+}
+async function listUsers() {
+  if (!useDb) return [...mem.values()].filter((u) => u.active !== false).map((u) => u.chat_id);
+  const out = []; const page = 1000;
+  for (let off = 0; ; off += page) {
+    const r = await fetch(SB_URL + '/rest/v1/bot_users?select=chat_id&active=eq.true&order=chat_id&limit=' + page + '&offset=' + off, { headers: sbH });
+    if (!r.ok) throw new Error('db ' + r.status);
+    const rows = await r.json(); rows.forEach((x) => out.push(x.chat_id));
+    if (rows.length < page) break;
+  }
+  return out;
+}
+
+// ---------- broadcast engine ----------
+const jobs = new Map();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function parsePostLink(link) {
+  const m = String(link || '').match(/t\.me\/(c\/)?([\w]+)\/(\d+)/i);
+  if (!m) return null;
+  return { chat: m[1] ? Number('-100' + m[2]) : '@' + m[2], id: Number(m[3]) };
+}
+function keyboard(buttons) {
+  const rows = [];
+  (Array.isArray(buttons) ? buttons : []).forEach((b) => {
+    if (!b || !b.text) return;
+    let btn = null;
+    if (b.app) btn = { text: String(b.text).slice(0, 64), web_app: { url: APP_URL } };
+    else if (/^https?:\/\/|^tg:\/\//i.test(b.url || '')) btn = { text: String(b.text).slice(0, 64), url: b.url };
+    if (!btn) return;
+    if (b.sameRow && rows.length) rows[rows.length - 1].push(btn); else rows.push([btn]);
+  });
+  return rows.length ? { inline_keyboard: rows } : undefined;
+}
+// returns a function(chatId) -> {ok, blocked, message_id}
+function buildSender(p) {
+  const markup = keyboard(p.buttons);
+  const parse_mode = p.parse_mode === 'none' ? undefined : 'HTML';
+  const common = { disable_notification: !!p.silent, protect_content: !!p.protect };
+  if (p.mode === 'forward') {
+    const src = parsePostLink(p.source);
+    if (!src) throw new Error('Invalid channel post link');
+    if (p.copy === false) return (chat) => tg('forwardMessage', Object.assign({ chat_id: chat, from_chat_id: src.chat, message_id: src.id }, common));
+    return (chat) => tg('copyMessage', Object.assign({ chat_id: chat, from_chat_id: src.chat, message_id: src.id, reply_markup: markup }, common));
+  }
+  const text = String(p.text || '').trim();
+  if (!text && !p.photo) throw new Error('Message is empty');
+  if (p.photo) {
+    if (text.length > 1024) throw new Error('Caption is limited to 1024 characters when a photo is attached');
+    return (chat) => tg('sendPhoto', Object.assign({ chat_id: chat, photo: p.photo, caption: text || undefined, parse_mode, reply_markup: markup }, common));
+  }
+  if (text.length > 4096) throw new Error('Text is limited to 4096 characters');
+  return (chat) => tg('sendMessage', Object.assign({ chat_id: chat, text, parse_mode, reply_markup: markup, disable_web_page_preview: !!p.nopreview }, common));
+}
+async function deliver(send, chat, pin) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const j = await send(chat);
+    if (j.ok) {
+      if (pin && j.result && j.result.message_id) await tg('pinChatMessage', { chat_id: chat, message_id: j.result.message_id, disable_notification: true });
+      return { ok: true };
+    }
+    if (j.error_code === 429 && attempt === 0) { await sleep(((j.parameters && j.parameters.retry_after) || 2) * 1000 + 200); continue; }
+    return { ok: false, blocked: j.error_code === 403 || /chat not found|deactivated/i.test(j.description || ''), error: j.description };
+  }
+  return { ok: false };
+}
+async function runJob(job, send, p) {
+  job.status = 'running';
+  try {
+    const ids = await listUsers();
+    job.total = ids.length;
+    const BATCH = 20; // Telegram allows about 30 messages per second
+    for (let i = 0; i < ids.length; i += BATCH) {
+      const t0 = Date.now();
+      await Promise.all(ids.slice(i, i + BATCH).map(async (chat) => {
+        const r = await deliver(send, chat, p.pin);
+        if (r.ok) job.sent++; else { job.failed++; if (r.blocked) { job.blocked++; setActive(chat, false); } else if (!job.lastError) job.lastError = r.error; }
+      }));
+      const wait = 1050 - (Date.now() - t0); if (wait > 0) await sleep(wait);
+    }
+    job.status = 'done';
+  } catch (e) { job.status = 'error'; job.lastError = e.message; }
+  job.finished = Date.now();
+}
+function json(res, code, obj) { res.writeHead(code, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(obj)); }
+async function handleAdmin(req, res, body) {
+  if (!ADMIN_KEY || req.headers['x-admin-key'] !== ADMIN_KEY) return json(res, 401, { ok: false, error: 'Wrong admin key' });
+  const path = req.url.split('?')[0];
+  if (path === '/stats') { const n = (await listUsers().catch(() => [])).length; return json(res, 200, { ok: true, users: n, storage: useDb ? 'supabase' : 'memory (lost on restart)' }); }
+  if (path === '/broadcast/status') { const id = new URL(req.url, 'http://x').searchParams.get('id'); const j = jobs.get(id); return j ? json(res, 200, { ok: true, job: j }) : json(res, 404, { ok: false, error: 'Unknown job' }); }
+  if (path === '/broadcast') {
+    let p; try { p = JSON.parse(body); } catch (e) { return json(res, 400, { ok: false, error: 'Bad JSON' }); }
+    let send; try { send = buildSender(p); } catch (e) { return json(res, 400, { ok: false, error: e.message }); }
+    if (p.test_chat_id) { const r = await deliver(send, p.test_chat_id, p.pin); return json(res, r.ok ? 200 : 400, r.ok ? { ok: true, test: true } : { ok: false, error: r.error || 'Failed. Open the bot and press Start first.' }); }
+    if (!useDb) console.warn('Broadcasting from memory only; configure Supabase to keep users.');
+    const job = { id: Math.random().toString(36).slice(2, 10), status: 'queued', total: 0, sent: 0, failed: 0, blocked: 0, started: Date.now() };
+    jobs.set(job.id, job); if (jobs.size > 20) jobs.delete(jobs.keys().next().value);
+    runJob(job, send, p);
+    return json(res, 200, { ok: true, id: job.id });
+  }
+  return json(res, 404, { ok: false });
 }
 
 // Welcome texts per language (user's Telegram language_code). Edit freely.
@@ -34,7 +154,11 @@ const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt
 function appUrl(ref) { return APP_URL + (ref ? '?ref=' + encodeURIComponent(ref) : ''); }
 
 async function onMessage(m) {
-  if (!m.text || !m.chat || m.chat.type !== 'private') return;
+  if (!m.chat || m.chat.type !== 'private') return;
+  const f = m.from || {};
+  const refArg = ((m.text || '').split(/\s+/)[1] || '').replace(/^ref_/, '').replace(/[^\w-]/g, '').slice(0, 64);
+  saveUser({ chat_id: m.chat.id, first_name: f.first_name || '', username: f.username || '', lang: f.language_code || '', active: true, ref: refArg || undefined });
+  if (!m.text) return;
   const t = pick(m.from && m.from.language_code);
   const cmd = m.text.split(/\s+/)[0].split('@')[0].toLowerCase();
   if (cmd === '/start' || cmd === '/app') {
@@ -51,24 +175,32 @@ async function onMessage(m) {
 }
 
 const server = http.createServer((req, res) => {
+  if (req.method === 'OPTIONS') { res.writeHead(204, { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type,x-admin-key', 'access-control-allow-methods': 'GET,POST,OPTIONS', 'access-control-max-age': '86400' }); return res.end(); }
+  const path = req.url.split('?')[0];
+  if (req.method === 'GET' && (path === '/stats' || path === '/broadcast/status')) return handleAdmin(req, res, '').catch((e) => json(res, 500, { ok: false, error: e.message }));
   if (req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('A2Z bot is running'); } // health check / keep-alive ping
-  if (req.method === 'POST' && req.url === '/webhook/' + SECRET) {
-    if (req.headers['x-telegram-bot-api-secret-token'] !== SECRET) { res.writeHead(403); return res.end(); }
-    let body = '';
-    req.on('data', (c) => { body += c; if (body.length > 1e6) req.destroy(); });
-    req.on('end', () => {
+  let body = '';
+  req.on('data', (c) => { body += c; if (body.length > 1e6) req.destroy(); });
+  req.on('end', () => {
+    if (req.method === 'POST' && path === '/broadcast') return handleAdmin(req, res, body).catch((e) => json(res, 500, { ok: false, error: e.message }));
+    if (req.method === 'POST' && path === '/webhook/' + SECRET) {
+      if (req.headers['x-telegram-bot-api-secret-token'] !== SECRET) { res.writeHead(403); return res.end(); }
       res.writeHead(200); res.end('ok'); // answer fast, then process
-      try { const u = JSON.parse(body); if (u.message) onMessage(u.message).catch((e) => console.error(e)); } catch (e) { console.error('bad update', e.message); }
-    });
-    return;
-  }
-  res.writeHead(404); res.end();
+      try {
+        const u = JSON.parse(body);
+        if (u.message) onMessage(u.message).catch((e) => console.error(e));
+        if (u.my_chat_member && u.my_chat_member.chat.type === 'private') setActive(u.my_chat_member.chat.id, u.my_chat_member.new_chat_member.status === 'member');
+      } catch (e) { console.error('bad update', e.message); }
+      return;
+    }
+    res.writeHead(404); res.end();
+  });
 });
 
 server.listen(PORT, async () => {
   console.log('listening on', PORT);
   if (!PUBLIC_URL) return console.warn('PUBLIC_URL / RENDER_EXTERNAL_URL not set: webhook not registered');
-  await tg('setWebhook', { url: PUBLIC_URL.replace(/\/$/, '') + '/webhook/' + SECRET, secret_token: SECRET, allowed_updates: ['message'], drop_pending_updates: true });
+  await tg('setWebhook', { url: PUBLIC_URL.replace(/\/$/, '') + '/webhook/' + SECRET, secret_token: SECRET, allowed_updates: ['message', 'my_chat_member'], drop_pending_updates: true });
   await tg('setMyCommands', { commands: [{ command: 'start', description: 'Open the app' }, { command: 'help', description: 'Help' }] });
   await tg('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Open App', web_app: { url: APP_URL } } });
 });
