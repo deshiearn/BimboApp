@@ -32,4 +32,5 @@ Open `index.html`, play through language, join channels, mining and tasks. Open 
 - Home: income hero (live ticking income, hr/day/month rates, Claim profit, How to earn), Mining and Balance cards, Add fund / Payout buttons.
 - Wallet: Add Fund and Payout tabs, History icon in the corner. Admin sets the deposit address and approves add-fund requests.
 - No emojis anywhere; all icons are inline SVG.
+- v1.3: Telegram full-screen mode (profile header, safe-area insets) and Back button handling (sheets and tabs go back instead of closing the app).
 - Files served by Cloudflare: index.html, app.css, app.js, i18n.js, shared.js, admin/*.

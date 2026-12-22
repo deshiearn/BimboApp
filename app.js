@@ -3,7 +3,7 @@
 var $ = function (s, r) { return (r || document).querySelector(s); };
 var D = DB, app = $('#app'), tg = window.Telegram && window.Telegram.WebApp;
 var db = D.reload();
-var ui = { tab: 'home', pick: null, opened: {}, anim: true, sig: '', wtab: 'add', wnet: 'TRC20' };
+var ui = { tab: 'home', pick: null, opened: {}, anim: true, sig: '', wtab: 'add', wnet: 'TRC20', sheet: null, pushed: false };
 var r8 = function (x) { return +(+x).toFixed(8); };
 var fmt = D.fmt;
 var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
@@ -91,6 +91,7 @@ function applyTheme() {
   var u = me(), m = u ? u.theme : 'system';
   if (m === 'system') m = (tg && tg.colorScheme) ? tg.colorScheme : (mq.matches ? 'dark' : 'light');
   document.documentElement.dataset.theme = m;
+  if (tg) { var bgc = m === 'dark' ? '#000000' : '#f2f2f7'; try { tg.setBackgroundColor(bgc); tg.setHeaderColor(bgc); tg.setBottomBarColor(bgc); } catch (e) {} }
   var meta = $('meta[name=theme-color]'); if (meta) meta.content = m === 'dark' ? '#000000' : '#f2f2f7';
 }
 function applyLang() { var l = lang(); document.documentElement.lang = l; document.documentElement.dir = l === 'ur' ? 'rtl' : 'ltr'; }
@@ -154,8 +155,11 @@ function viewJoin() {
 function viewMain() {
   var u = me();
   var unread = db.broadcasts.some(function (b) { return u.seen.indexOf(b.id) < 0; });
-  app.innerHTML = '<div class="shell"><header class="top ' + A() + '">' + av(u) + '<div class="hi"><small>' + t('hello') + '</small><b>' + esc(u.name) + '</b></div>' +
-    '<button class="ib" data-a="bell" aria-label="' + t('msgs') + '">' + ic('bell') + (unread ? '<i class="dot"></i>' : '') + '</button></header><main id="view"></main>' +
+  var c = esc(db.settings.currency);
+  app.innerHTML = '<div class="shell"><header class="top prof ' + A() + '"><div class="avr">' + av(u, 'lg') + '</div>' +
+    '<div class="pcol"><span class="npill">' + esc(u.name) + '</span><div class="bline"><span class="cur">' + ic('gem') + '</span><div><b><span id="bal">' + fmt(u.balance, 6) + '</span> ' + c + '</b><small>' + t('balance') + '</small></div></div></div>' +
+    '<div class="rcol"><span class="lvl">' + ic('star', 'sm') + t('level') + ' ' + level(u) + '</span>' +
+    '<button class="ib sm" data-a="bell" aria-label="' + t('msgs') + '">' + ic('bell') + (unread ? '<i class="dot"></i>' : '') + '</button></div></header><main id="view"></main>' +
     '<nav class="tabs">' + ['home', 'tasks', 'invite', 'settings'].map(function (k) {
       return '<button class="tab ' + (ui.tab === k ? 'on' : '') + '" data-a="tab" data-v="' + k + '">' + ic(k) + '<span>' + t(k) + '</span></button>';
     }).join('') + '</nav></div>';
@@ -166,7 +170,7 @@ function renderTab() {
   var h = ui.tab === 'home' ? viewHome(u) : ui.tab === 'tasks' ? viewTasks(u) : ui.tab === 'invite' ? viewInvite(u) : viewSettings(u);
   v.innerHTML = h; ui.anim = false;
   document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('on', b.dataset.v === ui.tab); });
-  live(true);
+  live(true); syncBack();
 }
 function off() { return '<div class="card empty rise">' + ic('lock', 'big') + '<br>' + t('off') + '</div>'; }
 
@@ -181,9 +185,7 @@ function incomeCard(u) {
   var s = db.settings, c = esc(s.currency), on = u.mining.active, pm = s.perMinute, p = incParts(incVal(u));
   function chip(icon, v, l) { return '<span class="chip">' + ic(icon, 'sm') + '<b>' + trim(v) + '</b><small>' + l + '</small></span>'; }
   return '<section class="card inc ' + A() + '" style="--d:.04s">' +
-    '<div class="irow"><div class="tb2"><span class="cur">' + ic('gem') + '</span><div><small>' + t('balance') + '</small><b><span id="bal">' + fmt(u.balance, 6) + '</span> ' + c + '</b></div></div>' +
-    '<span class="lvl">' + ic('star', 'sm') + t('level') + ' ' + level(u) + '</span></div>' +
-    '<div class="irow wrap">' + chip('clock', pm * 60, t('hr')) + chip('cal', pm * 1440, t('day')) + chip('trend', pm * 43200, t('month')) + '</div>' +
+    '<div class="irow wrap first">' + chip('clock', pm * 60, t('hr')) + chip('cal', pm * 1440, t('day')) + chip('trend', pm * 43200, t('month')) + '</div>' +
     '<div class="ihead"><span class="u">' + t('income') + ' · ' + c + '</span><span class="stt ' + (on ? 'on' : '') + '" id="stt"><i></i>' + (on ? t('st_active') : t('st_idle')) + '</span></div>' +
     '<div class="incnum"><span id="incA">' + p[0] + '</span><span class="dim" id="incB">' + p[1] + '</span></div>' +
     '<div class="irow gap"><button class="lime" data-a="convert">' + ic('trend') + t('claim_profit') + '</button><button class="dark" data-a="how">' + ic('help') + t('how_earn') + '</button></div>' +
@@ -197,7 +199,7 @@ function twoCards(u) {
   var s = db.settings, c = esc(s.currency), on = u.mining.active;
   return '<div class="duo ' + A() + '" style="--d:.1s">' +
     '<div class="bc pc"><div class="bi">' + ic('gem') + '</div><small>' + t('pending') + '</small><b><span id="pbal">' + fmt(u.pending, 6) + '</span></b><span class="rate">' + trim(s.perMinute * 1440) + ' ' + c + ' / ' + t('day') + '</span>' + bars(on) + '</div>' +
-    '<div class="bc mc"><div class="bi">' + ic('wallet') + '</div><small>' + t('balance') + '</small><b>' + fmt(u.balance, 6) + '</b><span class="rate">' + c + '</span>' + bars(false) + '</div></div>' +
+    '<div class="bc mc"><div class="bi">' + ic('wallet') + '</div><small>' + t('balance') + '</small><b id="bal2">' + fmt(u.balance, 6) + '</b><span class="rate">' + c + '</span>' + bars(false) + '</div></div>' +
     '<div class="duo btns ' + A() + '" style="--d:.14s"><button class="blue" data-a="wadd">' + ic('down') + t('add_fund') + '</button><button class="lime" data-a="wpay">' + ic('up') + t('payout') + '</button></div>';
 }
 
@@ -258,13 +260,29 @@ function viewSettings(u) {
 }
 
 /* ---------- sheets ---------- */
-function sheet(html) {
+function sheet(html, name) {
   var o = $('#sheet'); if (o) o.remove();
+  ui.sheet = name || 'x';
   var w = document.createElement('div'); w.className = 'sheet-wrap'; w.id = 'sheet';
   w.innerHTML = '<div class="back" data-a="close"></div><div class="panel"><div class="grab"></div>' + html + '</div>';
   document.body.appendChild(w); requestAnimationFrame(function () { w.classList.add('in'); });
+  syncBack();
 }
-function closeSheet() { var w = $('#sheet'); if (w) { w.classList.remove('in'); setTimeout(function () { w.remove(); }, 280); } }
+function closeSheet() { var w = $('#sheet'); ui.sheet = null; if (w) { w.id = 'sheet-x'; w.classList.remove('in'); setTimeout(function () { w.remove(); }, 280); } syncBack(); }
+
+/* ---------- back button (Telegram BackButton / browser history) ---------- */
+function canBack() { return !!ui.sheet || ui.tab !== 'home'; }
+function goBack() {
+  if (ui.sheet) { if (ui.sheet === 'history') walletSheet(); else closeSheet(); }
+  else if (ui.tab !== 'home') { ui.tab = 'home'; ui.anim = true; renderTab(); }
+  syncBack();
+}
+function syncBack() {
+  if (tg && tg.BackButton) { try { if (canBack()) tg.BackButton.show(); else tg.BackButton.hide(); } catch (e) {} }
+  else if (canBack() && !ui.pushed) { try { history.pushState({ a: 1 }, ''); ui.pushed = true; } catch (e) {} }
+}
+if (tg && tg.BackButton) { try { tg.BackButton.onClick(goBack); } catch (e) {} }
+addEventListener('popstate', function () { ui.pushed = false; if (canBack()) goBack(); });
 function netSel(id, cur) { return '<select id="' + id + '">' + NETS.map(function (n) { return '<option ' + (cur === n ? 'selected' : '') + '>' + n + '</option>'; }).join('') + '</select>'; }
 
 function walletSheet() {
@@ -287,7 +305,7 @@ function walletSheet() {
   }
   sheet('<div class="wh"><h3>' + t('wallet') + '</h3><button class="ib sm" data-a="history" aria-label="' + t('history') + '">' + ic('history') + '</button></div>' +
     '<div class="msg wbal"><small>' + t('balance') + '</small><b>' + fmt(u.balance, 6) + ' ' + c + '</b></div>' +
-    '<div class="seg inset"><button class="' + (add ? 'on' : '') + '" data-a="wtab" data-v="add">' + ic('down') + t('add_fund') + '</button><button class="' + (!add ? 'on' : '') + '" data-a="wtab" data-v="pay">' + ic('up') + t('payout') + '</button></div>' + body);
+    '<div class="seg inset"><button class="' + (add ? 'on' : '') + '" data-a="wtab" data-v="add">' + ic('down') + t('add_fund') + '</button><button class="' + (!add ? 'on' : '') + '" data-a="wtab" data-v="pay">' + ic('up') + t('payout') + '</button></div>' + body, 'wallet');
 }
 
 function historySheet() {
@@ -300,7 +318,7 @@ function historySheet() {
   var list = rows.slice(0, 40).map(function (r) {
     return '<div class="hitem"><div class="hico ' + r.k + '">' + ic(r.k === 'add' ? 'down' : 'up') + '</div><div class="hmid"><b>' + (r.k === 'add' ? t('add_fund') : t('payout')) + '</b><small>' + esc(r.sub) + ' · ' + new Date(r.time).toLocaleDateString() + '</small></div><div class="hr"><b>' + (r.k === 'add' ? '+' : '-') + trim(Math.abs(r.amt)) + ' ' + c + '</b><span class="stp ' + r.st + '">' + t(stl[r.st] || 'st_pending') + '</span></div></div>';
   }).join('');
-  sheet('<div class="wh"><button class="ib sm" data-a="wallet" aria-label="' + t('back') + '">' + ic('back') + '</button><h3>' + t('history') + '</h3><span class="ib sm ghostib"></span></div>' + (list ? '<div class="list" style="margin:0">' + list + '</div>' : '<div class="empty">' + t('none') + '</div>'));
+  sheet('<div class="wh"><button class="ib sm" data-a="wallet" aria-label="' + t('back') + '">' + ic('back') + '</button><h3>' + t('history') + '</h3><span class="ib sm ghostib"></span></div>' + (list ? '<div class="list" style="margin:0">' + list + '</div>' : '<div class="empty">' + t('none') + '</div>'), 'history');
 }
 function msgSheet(list) {
   sheet('<h3>' + t('msgs') + '</h3>' + (list.length ? list.map(function (b) { return '<div class="msg"><b>' + esc(b.title) + '</b><p>' + esc(b.body) + '</p><small>' + new Date(b.time).toLocaleString() + '</small></div>'; }).join('') : '<div class="empty">' + t('none') + '</div>'));
@@ -333,6 +351,7 @@ function live(noRender) {
   var u = me(); if (!u || !u.lang) return;
   if (due(u)) { var was = u.mining.active; mut(tick); u = me(); if (!noRender && was && !u.mining.active && ui.tab === 'home') { renderTab(); return; } }
   var b = $('#bal'); if (b) b.textContent = fmt(u.balance, 6);
+  var b2 = $('#bal2'); if (b2) b2.textContent = fmt(u.balance, 6);
   var pb = $('#pbal'); if (pb) pb.textContent = fmt(u.pending, 6);
   var bar = $('#bar');
   if (bar) {
@@ -442,7 +461,16 @@ function shareLink() {
 }
 
 /* ---------- boot ---------- */
-if (tg) { try { tg.ready(); tg.expand(); if (tg.disableVerticalSwipes) tg.disableVerticalSwipes(); } catch (e) {} }
+function applyInsets() {
+  var sa = (tg && tg.safeAreaInset) || {}, ca = (tg && tg.contentSafeAreaInset) || {}, top = (sa.top || 0) + (ca.top || 0);
+  document.documentElement.style.setProperty('--top', top ? (top + 8) + 'px' : 'calc(env(safe-area-inset-top) + 12px)');
+}
+if (tg) {
+  try { tg.ready(); tg.expand(); if (tg.disableVerticalSwipes) tg.disableVerticalSwipes(); } catch (e) {}
+  try { if (tg.requestFullscreen && !tg.isFullscreen) tg.requestFullscreen(); } catch (e) {}
+  try { ['safeAreaChanged', 'contentSafeAreaChanged', 'fullscreenChanged'].forEach(function (ev) { tg.onEvent(ev, applyInsets); }); } catch (e) {}
+  applyInsets();
+}
 db = D.reload();
 if (!db.users[myId]) {
   var nm = tgu ? [tgu.first_name, tgu.last_name].filter(Boolean).join(' ') : 'Guest ' + myId.slice(-4);
