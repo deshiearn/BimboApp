@@ -1,8 +1,8 @@
-# A2Z Airdrop: Telegram Mini App + Admin Panel
+# BimboRich: Telegram Mini App + Admin Panel
 
 ## Files
 - `index.html`, `app.css`, `app.js`: user app (Telegram / iOS style, 8 languages)
-- `admin/`: A2Z Admin Panel (open `/admin/`)
+- `admin/`: BimboRich Admin Panel (open `/admin/`)
 - `shared.js`: data layer
 - `supabase/schema.sql`: database tables and secure functions
 
@@ -34,3 +34,16 @@ Open `index.html`, play through language, join channels, mining and tasks. Open 
 - No emojis anywhere; all icons are inline SVG.
 - v1.3: Telegram full-screen mode (profile header, safe-area insets) and Back button handling (sheets and tabs go back instead of closing the app).
 - Files served by Cloudflare: index.html, app.css, app.js, i18n.js, shared.js, admin/*.
+
+
+## v2.0: everything runs on the server
+
+- The Mini App and the Admin Panel no longer keep data in the browser. All users, balances, tasks, payouts and settings live in Supabase and are handled by the Render server (`bot/`).
+- One-time setup: run `supabase/bimborich.sql` in the Supabase SQL editor. On Render set `BOT_TOKEN`, `WEBHOOK_SECRET`, `ADMIN_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `WEBAPP_URL`.
+- The Mini App learns the server address from the bot (`?api=` in the app URL). To open it some other way, put the Render URL in `config.js`.
+- Admin Panel: open `/admin/`, enter the Render URL and the `ADMIN_KEY` password.
+- Telegram sign-in is verified on the server with the signed `initData`; the browser never decides balances.
+
+### Free-tier notes
+- Render free sleeps after 15 minutes without traffic (first request takes 30-60 s). Ping `https://<your-service>.onrender.com/` every 5 minutes with UptimeRobot to keep it awake. The health check does not touch the database. One always-on free service fits the 750 free hours per month.
+- Supabase free: mining is computed from timestamps, so there are no per-minute writes. Settings and users are cached in memory, the leaderboard for 60 s, the app refreshes every 60 s. The server also pings the database every 12 hours so the free project does not pause.

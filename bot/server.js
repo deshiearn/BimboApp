@@ -1,4 +1,4 @@
-// A2Z Airdrop bot: runs on Render as a Web Service (webhook mode, no dependencies, Node 18+).
+// BimboRich server: Telegram bot + Mini App API + Admin API. Runs on Render as a Web Service (webhook mode, no dependencies, Node 18+).
 'use strict';
 const http = require('http');
 
@@ -11,42 +11,39 @@ const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const SB_URL = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
 const SB_KEY = process.env.SUPABASE_SERVICE_KEY || '';
 if (!TOKEN) { console.error('BOT_TOKEN is missing'); process.exit(1); }
+if (!ADMIN_KEY) console.warn('ADMIN_KEY is not set: the Admin Panel cannot sign in');
 
 const API = 'https://api.telegram.org/bot' + TOKEN + '/';
 async function tg(method, body) {
-  const r = await fetch(API + method, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
-  const j = await r.json().catch(() => ({}));
-  if (!j.ok) console.error('tg error', method, j.description);
-  return j;
+  try {
+    const r = await fetch(API + method, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}), signal: AbortSignal.timeout(15000) });
+    const j = await r.json().catch(() => ({}));
+    if (!j.ok && method !== 'getChatMember') console.error('tg error', method, j.description);
+    return j;
+  } catch (e) { console.error('tg network error', method, e.message); return { ok: false, description: e.message }; }
 }
 
-// ---------- user storage (Supabase REST; falls back to memory, which is lost on restart) ----------
-const mem = new Map();
-const useDb = !!(SB_URL && SB_KEY);
-const sbH = { apikey: SB_KEY, authorization: 'Bearer ' + SB_KEY, 'content-type': 'application/json' };
+// ---------- storage (Supabase REST when configured, otherwise memory which is lost on restart) ----------
+const store = require('./store')(SB_URL, SB_KEY);
+const useDb = store.kind === 'supabase';
+const botSeen = new Map(); // chat_id -> last time we wrote it (saves database writes)
 async function saveUser(u) {
-  const row = Object.assign({ last_seen: new Date().toISOString() }, u);
-  if (!useDb) { mem.set(row.chat_id, Object.assign(mem.get(row.chat_id) || { active: true }, row)); return; }
-  try {
-    const r = await fetch(SB_URL + '/rest/v1/bot_users?on_conflict=chat_id', { method: 'POST', headers: Object.assign({ prefer: 'resolution=merge-duplicates,return=minimal' }, sbH), body: JSON.stringify(row) });
-    if (!r.ok) console.error('saveUser', r.status, await r.text());
-  } catch (e) { console.error('saveUser', e.message); }
+  const now = Date.now(), last = botSeen.get(u.chat_id) || 0;
+  if (now - last < 600000 && !u.ref) return;
+  botSeen.set(u.chat_id, now); if (botSeen.size > 20000) botSeen.clear();
+  try { await store.put('bot_users', Object.assign({ last_seen: new Date().toISOString() }, u)); } catch (e) { console.error('saveUser', e.message); }
 }
-async function setActive(chatId, active) {
-  if (!useDb) { const o = mem.get(chatId); if (o) o.active = active; return; }
-  try { await fetch(SB_URL + '/rest/v1/bot_users?chat_id=eq.' + chatId, { method: 'PATCH', headers: sbH, body: JSON.stringify({ active }) }); } catch (e) { console.error('setActive', e.message); }
-}
+async function setActive(chatId, active) { botSeen.delete(chatId); try { await store.patch('bot_users', chatId, { active }); } catch (e) { console.error('setActive', e.message); } }
 async function listUsers() {
-  if (!useDb) return [...mem.values()].filter((u) => u.active !== false).map((u) => u.chat_id);
   const out = []; const page = 1000;
   for (let off = 0; ; off += page) {
-    const r = await fetch(SB_URL + '/rest/v1/bot_users?select=chat_id&active=eq.true&order=chat_id&limit=' + page + '&offset=' + off, { headers: sbH });
-    if (!r.ok) throw new Error('db ' + r.status);
-    const rows = await r.json(); rows.forEach((x) => out.push(x.chat_id));
+    const rows = await store.find('bot_users', { eq: { active: true }, order: 'chat_id.asc', limit: page, offset: off, select: 'chat_id' });
+    rows.forEach((x) => out.push(x.chat_id));
     if (rows.length < page) break;
   }
   return out;
 }
+const api = require('./api')({ store, TOKEN, ADMIN_KEY, tg });
 
 // ---------- broadcast engine ----------
 const jobs = new Map();
@@ -61,7 +58,7 @@ function keyboard(buttons) {
   (Array.isArray(buttons) ? buttons : []).forEach((b) => {
     if (!b || !b.text) return;
     let btn = null;
-    if (b.app) btn = { text: String(b.text).slice(0, 64), web_app: { url: APP_URL } };
+    if (b.app) btn = { text: String(b.text).slice(0, 64), web_app: { url: appUrl('') } };
     else if (/^https?:\/\/|^tg:\/\//i.test(b.url || '')) btn = { text: String(b.text).slice(0, 64), url: b.url };
     if (!btn) return;
     if (b.sameRow && rows.length) rows[rows.length - 1].push(btn); else rows.push([btn]);
@@ -120,9 +117,9 @@ async function runJob(job, send, p) {
 }
 function json(res, code, obj) { res.writeHead(code, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(obj)); }
 async function handleAdmin(req, res, body) {
-  if (!ADMIN_KEY || req.headers['x-admin-key'] !== ADMIN_KEY) return json(res, 401, { ok: false, error: 'Wrong admin key' });
+  if (!api.isAdmin(req)) return json(res, 401, { ok: false, error: 'Wrong admin key' });
   const path = req.url.split('?')[0];
-  if (path === '/stats') { const n = (await listUsers().catch(() => [])).length; return json(res, 200, { ok: true, users: n, storage: useDb ? 'supabase' : 'memory (lost on restart)' }); }
+  if (path === '/stats') { const n = await store.count('bot_users', { eq: { active: true } }).catch(() => 0); return json(res, 200, { ok: true, users: n, storage: useDb ? 'supabase' : 'memory (lost on restart)' }); }
   if (path === '/broadcast/status') { const id = new URL(req.url, 'http://x').searchParams.get('id'); const j = jobs.get(id); return j ? json(res, 200, { ok: true, job: j }) : json(res, 404, { ok: false, error: 'Unknown job' }); }
   if (path === '/broadcast') {
     let p; try { p = JSON.parse(body); } catch (e) { return json(res, 400, { ok: false, error: 'Bad JSON' }); }
@@ -151,7 +148,13 @@ const TXT = {
 const pick = (code) => TXT[String(code || 'en').slice(0, 2).toLowerCase()] || TXT.en;
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
-function appUrl(ref) { return APP_URL + (ref ? '?ref=' + encodeURIComponent(ref) : ''); }
+// The Mini App (on Cloudflare) learns where this server lives from the ?api= parameter.
+function appUrl(ref) {
+  const q = [];
+  if (PUBLIC_URL) q.push('api=' + encodeURIComponent(PUBLIC_URL.replace(/\/$/, '')));
+  if (ref) q.push('ref=' + encodeURIComponent(ref));
+  return APP_URL + (q.length ? '?' + q.join('&') : '');
+}
 
 async function onMessage(m) {
   if (!m.chat || m.chat.type !== 'private') return;
@@ -175,14 +178,15 @@ async function onMessage(m) {
 }
 
 const server = http.createServer((req, res) => {
-  if (req.method === 'OPTIONS') { res.writeHead(204, { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type,x-admin-key', 'access-control-allow-methods': 'GET,POST,OPTIONS', 'access-control-max-age': '86400' }); return res.end(); }
+  if (req.method === 'OPTIONS') { res.writeHead(204, { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type,x-admin-key,x-init,authorization', 'access-control-allow-methods': 'GET,POST,OPTIONS', 'access-control-max-age': '86400' }); return res.end(); }
   const path = req.url.split('?')[0];
-  if (req.method === 'GET' && (path === '/stats' || path === '/broadcast/status')) return handleAdmin(req, res, '').catch((e) => json(res, 500, { ok: false, error: e.message }));
-  if (req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('A2Z bot is running'); } // health check / keep-alive ping
+  const isApi = path.startsWith('/api/') || path.startsWith('/admin/');
+  if (req.method === 'GET' && !isApi && path !== '/stats' && path !== '/broadcast/status') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('BimboRich server is running'); } // health check / keep-alive ping (no database use)
   let body = '';
   req.on('data', (c) => { body += c; if (body.length > 1e6) req.destroy(); });
   req.on('end', () => {
-    if (req.method === 'POST' && path === '/broadcast') return handleAdmin(req, res, body).catch((e) => json(res, 500, { ok: false, error: e.message }));
+    if (isApi) return api.handle(req, res, path, body);
+    if (req.method === 'GET' || (req.method === 'POST' && path === '/broadcast')) return handleAdmin(req, res, body).catch((e) => json(res, 500, { ok: false, error: e.message }));
     if (req.method === 'POST' && path === '/webhook/' + SECRET) {
       if (req.headers['x-telegram-bot-api-secret-token'] !== SECRET) { res.writeHead(403); return res.end(); }
       res.writeHead(200); res.end('ok'); // answer fast, then process
@@ -202,5 +206,5 @@ server.listen(PORT, async () => {
   if (!PUBLIC_URL) return console.warn('PUBLIC_URL / RENDER_EXTERNAL_URL not set: webhook not registered');
   await tg('setWebhook', { url: PUBLIC_URL.replace(/\/$/, '') + '/webhook/' + SECRET, secret_token: SECRET, allowed_updates: ['message', 'my_chat_member'], drop_pending_updates: true });
   await tg('setMyCommands', { commands: [{ command: 'start', description: 'Open the app' }, { command: 'help', description: 'Help' }] });
-  await tg('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Open App', web_app: { url: APP_URL } } });
+  await tg('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Open App', web_app: { url: appUrl('') } } });
 });

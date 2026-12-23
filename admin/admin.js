@@ -1,7 +1,12 @@
 (function () {
 'use strict';
-var D = DB, root = document.getElementById('root');
-var db = D.reload(), view = 'dash', q = '', payFilter = 'pending';
+var root = document.getElementById('root');
+var view = 'dash', q = '', payFilter = 'pending', cfg = null, badge = 0, usersOff = 0, seq = 0, qT;
+var LS = function (k, v) { try { if (v === undefined) return localStorage.getItem(k) || ''; localStorage.setItem(k, v); } catch (e) {} return ''; };
+var SS = function (k, v) { try { if (v === undefined) return sessionStorage.getItem(k) || ''; if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) {} return ''; };
+var base = (LS('bimbo_admin_api') || String(window.BIMBO_API || '')).replace(/\/$/, '');
+var token = SS('bimbo_admin_token');
+window.ADM = { base: function () { return base; }, token: function () { return token; } };
 var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
 var ICO = {
   dash: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>',
@@ -16,13 +21,10 @@ var ICO = {
   gem: '<path d="M6 3h12l4 6-10 13L2 9z"/><path d="M11 3L8 9l4 13 4-13-3-6"/><path d="M2 9h20"/>'
 };
 var ic = function (n) { return '<svg class="ai" viewBox="0 0 24 24" aria-hidden="true">' + ICO[n] + '</svg>'; };
-var r8 = function (x) { return +(+x).toFixed(8); };
 var trim = function (x) { return (+x).toFixed(8).replace(/0+$/, '').replace(/\.$/, '') || '0'; };
-var authed = function () { try { return sessionStorage.getItem('a2z_admin') === '1'; } catch (e) { return false; } };
+var rid = function () { return Math.random().toString(36).slice(2, 9); };
 var toastT;
-function toast(m) { var el = document.getElementById('toast'); el.textContent = m; el.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(function () { el.classList.remove('show'); }, 2000); }
-function mut(fn, msg) { db = D.reload(); fn(db); D.save(); render(); if (msg) toast(msg); }
-function users() { return Object.keys(db.users).map(function (k) { return db.users[k]; }); }
+function toast(m) { var el = document.getElementById('toast'); el.textContent = m; el.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(function () { el.classList.remove('show'); }, 2400); }
 function rowVals(el) {
   var o = {};
   el.querySelectorAll('[name]').forEach(function (i) { o[i.name] = i.type === 'checkbox' ? i.checked : i.type === 'number' ? (parseFloat(i.value) || 0) : i.value; });
@@ -32,66 +34,101 @@ function sw(on, a, extra) { return '<button class="sw ' + (on ? 'on' : '') + '" 
 function field(label, name, val, type, step) {
   return '<label class="f"><span>' + label + '</span><input name="' + name + '" type="' + (type || 'text') + '"' + (step ? ' step="' + step + '"' : '') + ' value="' + esc(val) + '"></label>';
 }
+var ERR = { wrong_password: 'Wrong password', too_many: 'Too many tries. Wait a few minutes.', auth: 'Session expired. Sign in again.', no_admin_key: 'ADMIN_KEY is not set on the server', none: 'Not found', done: 'Already processed', bad: 'Invalid input', insuff: 'Not enough balance', server: 'Server error' };
+
+/* ---------- server calls ---------- */
+function api(path, body) {
+  var ctl = new AbortController(), tm = setTimeout(function () { ctl.abort(); }, 90000); // a sleeping free Render server needs up to a minute
+  return fetch(base + path, { method: body ? 'POST' : 'GET', signal: ctl.signal, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token }, body: body ? JSON.stringify(body) : undefined })
+    .then(function (r) { clearTimeout(tm); return r.json(); })
+    .catch(function () { clearTimeout(tm); return { ok: false, err: 'net' }; })
+    .then(function (j) {
+      if (j && j.err === 'auth' && token) { token = ''; SS('bimbo_admin_token', null); render(); }
+      return j;
+    });
+}
+function fail(j) { toast(ERR[j && j.err] || (j && j.err === 'net' ? 'Cannot reach the server' : 'Request failed')); }
+async function saveCfg(key, value) {
+  var j = await api('/admin/config/save', { key: key, value: value });
+  if (!j.ok) { fail(j); return false; }
+  cfg[key] = j.value; return true;
+}
 
 /* ---------- login ---------- */
 function login() {
-  root.innerHTML = '<div class="login"><div class="box"><div class="logo">' + ic('gem') + '</div><h1>A2Z Admin Panel</h1><p>Sign in to control the app</p>' +
-    '<input id="pw" type="password" placeholder="Password" style="margin-bottom:12px" autocomplete="current-password"><button class="btn" style="width:100%" data-a="login">Sign in</button>' +
-    '<p style="margin:14px 0 0;font-size:12px">Demo password: <b>admin123</b> (change it in Settings)</p></div></div>';
+  root.innerHTML = '<div class="login"><div class="box"><div class="logo">' + ic('gem') + '</div><h1>BimboRich Admin</h1><p>Sign in to control the app</p>' +
+    '<input id="srv" placeholder="Server URL (https://...onrender.com)" value="' + esc(base) + '" style="margin-bottom:10px" autocomplete="url">' +
+    '<input id="pw" type="password" placeholder="Admin password (ADMIN_KEY)" style="margin-bottom:12px" autocomplete="current-password"><button class="btn" style="width:100%" data-a="login">Sign in</button>' +
+    '<p style="margin:14px 0 0;font-size:12px">The password is the <b>ADMIN_KEY</b> you set on Render. The first sign-in can take up to a minute while the free server wakes up.</p></div></div>';
   var pw = document.getElementById('pw'); pw.focus();
   pw.addEventListener('keydown', function (e) { if (e.key === 'Enter') doLogin(); });
 }
-function doLogin() {
-  db = D.reload();
-  if (document.getElementById('pw').value === db.settings.adminPass) { try { sessionStorage.setItem('a2z_admin', '1'); } catch (e) {} render(); }
-  else toast('Wrong password');
+async function doLogin() {
+  var u = document.getElementById('srv').value.trim().replace(/\/$/, ''), p = document.getElementById('pw').value;
+  if (!/^https?:\/\/\S+$/.test(u)) return toast('Enter the server URL');
+  if (!p) return toast('Enter the password');
+  var btn = document.querySelector('[data-a=login]'); btn.disabled = true; btn.textContent = 'Signing in...';
+  var j;
+  try { var r = await fetch(u + '/admin/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: p }), signal: AbortSignal.timeout(90000) }); j = await r.json(); } catch (e) { j = { ok: false, err: 'net' }; }
+  if (!j.ok) { btn.disabled = false; btn.textContent = 'Sign in'; return fail(j); }
+  base = u; token = j.token; LS('bimbo_admin_api', base); SS('bimbo_admin_token', token); cfg = null; render();
+}
+
+/* ---------- layout ---------- */
+var NAV = [['dash', 'dash', 'Dashboard'], ['control', 'control', 'Control'], ['broadcast', 'mega', 'Broadcast'], ['ads', 'tv', 'Ads'], ['users', 'users', 'Users'], ['payouts', 'cash', 'Payouts'], ['tasks', 'tasks', 'Tasks'], ['settings', 'cog', 'Settings']];
+function navBtn(n, cls) { return '<button class="' + cls + ' ' + (view === n[0] ? 'on' : '') + '" data-a="nav" data-v="' + n[0] + '">' + ic(n[1]) + '<span>' + n[2] + '</span>' + (n[0] === 'payouts' && badge ? '<i class="n">' + badge + '</i>' : '') + '</button>'; }
+function shell() {
+  root.innerHTML = '<div class="layout"><aside><div class="brand"><i>' + ic('gem') + '</i>BimboRich Admin</div>' + NAV.map(function (n) { return navBtn(n, 'nav'); }).join('') +
+    '<div class="sp"></div><button class="nav" data-a="logout">' + ic('out') + '<span>Sign out</span></button></aside>' +
+    '<header class="topbar"><div class="brand"><i>' + ic('gem') + '</i>BimboRich Admin</div><button class="ib" data-a="logout" aria-label="Sign out">' + ic('out') + '</button></header>' +
+    '<main id="main"><p class="hint">Loading...</p></main>' +
+    '<nav class="bottombar">' + NAV.map(function (n) { return navBtn(n, 'bn'); }).join('') + '</nav></div>';
+}
+function setBadge(n) {
+  if (n === badge) return; badge = n;
+  document.querySelectorAll('[data-v=payouts]').forEach(function (b) { var i = b.querySelector('.n'); if (i) i.remove(); if (n) b.insertAdjacentHTML('beforeend', '<i class="n">' + n + '</i>'); });
+}
+async function render() {
+  if (!token) return login();
+  shell();
+  var my = ++seq;
+  if (!cfg) {
+    var c = await api('/admin/config');
+    if (my !== seq) return;
+    if (!c.ok) { if (token) document.getElementById('main').innerHTML = '<div class="warn">Cannot reach the server (' + esc(base) + '). If it is a free Render server it may be waking up. <button class="btn sm" data-a="retry">Try again</button></div>'; return; }
+    cfg = c;
+  }
+  var html = await { dash: vDash, control: vControl, broadcast: vBroadcast, ads: vAds, users: vUsers, payouts: vPayouts, tasks: vTasks, settings: vSettings }[view]();
+  if (my !== seq) return;
+  var m = document.getElementById('main'); if (m) m.innerHTML = html;
 }
 
 /* ---------- views ---------- */
-var NAV = [['dash', 'dash', 'Dashboard'], ['control', 'control', 'App Control'], ['broadcast', 'mega', 'Broadcast'], ['ads', 'tv', 'Ads'], ['users', 'users', 'Users'], ['payouts', 'cash', 'Payout & Add Fund'], ['tasks', 'tasks', 'Tasks'], ['settings', 'cog', 'Settings']];
-function render() {
-  if (!authed()) return login();
-  db = D.reload();
-  var pend = db.payouts.filter(function (p) { return p.status === 'pending'; }).length + db.deposits.filter(function (p) { return p.status === 'pending'; }).length;
-  var body = { dash: vDash, control: vControl, broadcast: vBroadcast, ads: vAds, users: vUsers, payouts: vPayouts, tasks: vTasks, settings: vSettings }[view]();
-  root.innerHTML = '<div class="layout"><aside><div class="brand"><i>' + ic('gem') + '</i>A2Z Admin</div>' +
-    NAV.map(function (n) { return '<button class="nav ' + (view === n[0] ? 'on' : '') + '" data-a="nav" data-v="' + n[0] + '">' + ic(n[1]) + n[2] + (n[0] === 'payouts' && pend ? '<span class="n">' + pend + '</span>' : '') + '</button>'; }).join('') +
-    '<div class="sp"></div><button class="nav" data-a="logout">' + ic('out') + 'Sign out</button></aside><main>' + body + '</main></div>';
-}
-
-function vDash() {
-  var us = users().filter(function (u) { return !u.demo; }), all = users();
-  var miners = all.filter(function (u) { return u.mining && u.mining.active; }).length;
-  var bal = all.reduce(function (a, u) { return a + u.balance; }, 0);
-  var pend = db.payouts.filter(function (p) { return p.status === 'pending'; });
-  var pendAmt = pend.reduce(function (a, p) { return a + p.amount; }, 0);
-  var paid = db.payouts.filter(function (p) { return p.status === 'paid'; }).reduce(function (a, p) { return a + p.amount; }, 0);
-  var c = esc(db.settings.currency);
+async function vDash() {
+  var j = await api('/admin/overview');
+  if (!j.ok) return '<div class="warn">Could not load the dashboard.</div>';
+  var s = j.stats, c = esc(j.currency);
+  setBadge((s.pendingPayouts || 0) + (s.pendingDeposits || 0));
   function st(v, l) { return '<div class="stat"><b>' + v + '</b><span>' + l + '</span></div>'; }
-  var recent = all.slice().sort(function (a, b) { return b.created - a.created; }).slice(0, 6).map(function (u) { return '<div class="trow"><div><b>' + esc(u.name) + '</b><small class="mono">' + esc(u.id) + '</small></div><span>' + trim(u.balance) + ' ' + c + '</span></div>'; }).join('');
-  return '<h2>Dashboard</h2><p class="hint">Live overview of your app</p><div class="grid">' +
-    st(us.length, 'Real users (' + all.length + ' incl. demo)') + st(miners, 'Active miners') + st(trim(bal) + ' ' + c, 'Total user balance') +
-    st(pend.length, 'Pending payouts · ' + trim(pendAmt) + ' ' + c) + st(trim(paid) + ' ' + c, 'Total paid out') + st(db.deposits.filter(function (d) { return d.status === 'pending'; }).length, 'Pending add-fund requests') +
-    st(all.reduce(function (a, u) { return a + u.invites; }, 0), 'Total invites') + '</div><div class="panel"><h3>Newest users</h3>' + (recent || '<p class="hint">No users yet</p>') + '</div>';
+  return '<h2>Dashboard</h2><p class="hint">Live overview. Storage: <b>' + esc(j.storage) + '</b>' + (j.storage === 'memory' ? ' (data is lost on restart: connect Supabase)' : '') + '</p><div class="grid">' +
+    st(s.users, 'App users') + st(s.botUsers, 'Bot users (can receive broadcasts)') + st(s.miners, 'Miners with an open session') + st(trim(s.balance) + ' ' + c, 'Total user balance') +
+    st(s.pendingPayouts + ' &middot; ' + trim(s.pendingPayoutAmt) + ' ' + c, 'Pending payouts') + st(trim(s.paidTotal) + ' ' + c, 'Total paid out') + st(s.pendingDeposits, 'Pending add-fund requests') + st(s.invites, 'Total invites') + '</div>';
 }
 
 function vControl() {
-  var s = db.settings, F = s.features;
-  function t(label, sub, on, a, k) { return '<div class="trow"><div><b>' + label + '</b><small>' + sub + '</small></div>' + sw(on, a, 'data-k="' + k + '"') + '</div>'; }
+  var s = cfg.settings, F = s.features;
+  function t(label, sub, on, k) { return '<div class="trow"><div><b>' + label + '</b><small>' + sub + '</small></div>' + sw(on, 'tog', 'data-k="' + k + '"') + '</div>'; }
   return '<h2>App Control</h2><p class="hint">Switch features and the whole app on or off instantly</p>' +
-    '<div class="panel"><h3>Global</h3>' + t('Maintenance mode', 'Blocks every user with a maintenance screen', s.maintenance, 'tog', 'maintenance') +
-    t('Force channel join', 'Users must open all channels on first launch', s.forceJoin, 'tog', 'forceJoin') + '</div>' +
-    '<div class="panel"><h3>Sections</h3>' + t('Mining', 'Home mining card', F.mining, 'tog', 'f.mining') + t('Game card', 'Coming-soon game card on Home', F.game, 'tog', 'f.game') +
-    t('Tasks', 'Tasks tab', F.tasks, 'tog', 'f.tasks') + t('Invite', 'Invite & leaderboard tab', F.invite, 'tog', 'f.invite') + '</div>' +
-    '<div class="panel"><h3>Required channels</h3>' + db.channels.map(function (c) {
-      return '<div class="rowf chs" data-id="' + c.id + '">' + field('Name', 'name', c.name).replace('<label class="f">', '<label class="f" style="margin:0">') + field('Link', 'link', c.link) + '<button class="btn sm" data-a="saveCh">Save</button><button class="btn sm bad" data-a="delCh">Delete</button></div>';
-    }).join('') + '<button class="btn sec" style="margin-top:12px" data-a="addCh">+ Add channel</button></div>' +
-    '<div class="panel"><h3>Danger zone</h3><button class="btn bad" data-a="reset">Reset all demo data</button></div>';
+    '<div class="panel"><h3>Global</h3>' + t('Maintenance mode', 'Blocks every user with a maintenance screen', s.maintenance, 'maintenance') + t('Force channel join', 'Users must join all channels on first launch', s.forceJoin, 'forceJoin') + '</div>' +
+    '<div class="panel"><h3>Sections</h3>' + t('Mining', 'Home mining card', F.mining, 'f.mining') + t('Game card', 'Coming-soon game card on Home', F.game, 'f.game') + t('Tasks', 'Tasks tab', F.tasks, 'f.tasks') + t('Invite', 'Invite and leaderboard tab', F.invite, 'f.invite') + '</div>' +
+    '<div class="panel"><h3>Required channels</h3><p class="hint" style="margin-bottom:8px">Make the bot an admin of a public channel (link like https://t.me/name) and the join check is verified for real. Private invite links cannot be verified.</p>' + cfg.channels.map(function (c) {
+      return '<div class="rowf chs" data-id="' + esc(c.id) + '">' + field('Name', 'name', c.name) + field('Link', 'link', c.link) + '<button class="btn sm" data-a="saveCh">Save</button><button class="btn sm bad" data-a="delCh">Delete</button></div>';
+    }).join('') + '<button class="btn sec" style="margin-top:12px" data-a="addCh">+ Add channel</button></div>';
 }
 
 function vBroadcast() {
-  var list = db.broadcasts.slice().reverse().map(function (b) {
-    return '<div class="trow"><div><b>' + esc(b.title) + '</b><small>' + esc(b.body) + '</small><small>' + new Date(b.time).toLocaleString() + '</small></div><button class="btn sm bad" data-a="delBc" data-id="' + b.id + '">Delete</button></div>';
+  var list = cfg.inapp.slice().reverse().map(function (b) {
+    return '<div class="trow"><div><b>' + esc(b.title) + '</b><small>' + esc(b.body) + '</small><small>' + new Date(b.time).toLocaleString() + '</small></div><button class="btn sm bad" data-a="delBc" data-id="' + esc(b.id) + '">Delete</button></div>';
   }).join('');
   return '<h2>Broadcast System</h2><p class="hint">Send to every Telegram user of the bot, or show an in-app popup.</p>' + (window.TGB ? window.TGB.html() : '') +
     '<h3 class="sub">In-app popup</h3><p class="hint">Users see it as a popup (if notifications are on) and in the bell inbox.</p>' +
@@ -101,113 +138,122 @@ function vBroadcast() {
 
 function vAds() {
   return '<h2>Ads System</h2><p class="hint">The first active ad is shown as a banner on the Home screen</p><div class="panel">' +
-    db.ads.map(function (a) {
-      return '<div class="rowf ads" data-id="' + a.id + '">' + field('Title', 'title', a.title) + field('Text', 'text', a.text) + field('Link', 'link', a.link) +
+    cfg.ads.map(function (a) {
+      return '<div class="rowf ads" data-id="' + esc(a.id) + '">' + field('Title', 'title', a.title) + field('Text', 'text', a.text) + field('Link', 'link', a.link) +
         '<label class="tg"><input type="checkbox" name="active" style="width:auto" ' + (a.active ? 'checked' : '') + '>Active</label><button class="btn sm" data-a="saveAd">Save</button><button class="btn sm bad" data-a="delAd">Delete</button></div>';
     }).join('') + '<button class="btn sec" style="margin-top:12px" data-a="addAd">+ New ad</button></div>';
 }
 
-function userRows() {
-  var s = q.toLowerCase(), c = esc(db.settings.currency);
-  var rows = users().filter(function (u) { return !s || (u.id + ' ' + u.name + ' ' + u.username).toLowerCase().indexOf(s) >= 0; }).sort(function (a, b) { return b.created - a.created; }).slice(0, 200);
-  return rows.map(function (u) {
-    return '<tr><td><b>' + esc(u.name) + '</b>' + (u.demo ? ' <span class="tag pending">demo</span>' : '') + '<div class="mono">' + esc(u.id) + '</div></td><td>' + trim(u.balance) + ' ' + c + '</td><td>' + trim(u.pending) + '</td><td>' + u.invites + '</td><td class="mono">' + esc(u.wallet && u.wallet.address || '—') + '</td>' +
-      '<td>' + (u.banned ? '<span class="tag ban">banned</span>' : '<span class="tag ok">active</span>') + '</td><td><div class="acts"><button class="btn sm sec" data-a="ban" data-id="' + esc(u.id) + '">' + (u.banned ? 'Unban' : 'Ban') + '</button><button class="btn sm sec" data-a="setbal" data-id="' + esc(u.id) + '">Balance</button><button class="btn sm bad" data-a="delUser" data-id="' + esc(u.id) + '">Delete</button></div></td></tr>';
-  }).join('') || '<tr><td colspan="7" class="hint">No users</td></tr>';
+function userRows(list, c) {
+  return list.map(function (u) {
+    return '<tr><td><b>' + esc(u.name) + '</b><div class="mono">' + esc(u.id) + (u.username ? ' &middot; @' + esc(u.username) : '') + '</div></td><td>' + trim(u.balance) + ' ' + c + '</td><td>' + trim(u.pending) + '</td><td>' + u.invites + '</td><td class="mono">' + esc(u.wallet || '-') + '</td>' +
+      '<td>' + (u.banned ? '<span class="tag ban">banned</span>' : '<span class="tag ok">active</span>') + '</td><td><div class="acts"><button class="btn sm sec" data-a="ban" data-id="' + esc(u.id) + '" data-v="' + (u.banned ? 'unban' : 'ban') + '">' + (u.banned ? 'Unban' : 'Ban') + '</button><button class="btn sm sec" data-a="setbal" data-id="' + esc(u.id) + '" data-b="' + u.balance + '">Balance</button><button class="btn sm bad" data-a="delUser" data-id="' + esc(u.id) + '">Delete</button></div></td></tr>';
+  }).join('');
+}
+async function loadUsers(append) {
+  if (!append) usersOff = 0;
+  var j = await api('/admin/users?q=' + encodeURIComponent(q) + '&offset=' + usersOff);
+  var tb = document.getElementById('utbl'); if (!tb) return;
+  if (!j.ok) return fail(j);
+  var rows = userRows(j.users, esc(cfg.settings.currency));
+  if (append) tb.insertAdjacentHTML('beforeend', rows); else tb.innerHTML = rows || '<tr><td colspan="7" class="hint">No users</td></tr>';
+  usersOff += j.users.length;
+  var more = document.getElementById('umore'); if (more) more.style.display = j.users.length === 50 ? '' : 'none';
 }
 function vUsers() {
-  return '<h2>User Manage</h2><p class="hint">Search, ban, edit balances or remove users</p><div class="panel"><input id="q" placeholder="Search by name, username or ID" value="' + esc(q) + '" style="margin-bottom:14px"><div class="scroll"><table class="tbl"><thead><tr><th>User</th><th>Balance</th><th>Mining</th><th>Invites</th><th>Wallet</th><th>Status</th><th></th></tr></thead><tbody id="utbl">' + userRows() + '</tbody></table></div></div>';
+  setTimeout(function () { loadUsers(false); }, 0);
+  return '<h2>User Manage</h2><p class="hint">Search, ban, edit balances or remove users (50 per page)</p><div class="panel"><input id="q" placeholder="Search by name, username or ID" value="' + esc(q) + '" style="margin-bottom:14px"><div class="scroll"><table class="tbl"><thead><tr><th>User</th><th>Balance</th><th>Mining</th><th>Invites</th><th>Wallet</th><th>Status</th><th></th></tr></thead><tbody id="utbl"><tr><td colspan="7" class="hint">Loading...</td></tr></tbody></table></div><button class="btn sec" id="umore" style="margin-top:12px;display:none" data-a="moreUsers">Load more</button></div>';
 }
 
-function vPayouts() {
-  var c = esc(db.settings.currency);
-  var list = db.payouts.filter(function (p) { return payFilter === 'all' || p.status === payFilter; });
-  var rows = list.map(function (p) {
-    return '<tr><td>' + new Date(p.time).toLocaleString() + '</td><td><b>' + esc(p.name) + '</b><div class="mono">' + esc(p.uid) + '</div></td><td><b>' + trim(p.amount) + ' ' + c + '</b></td><td>' + esc(p.network) + '<div class="mono">' + esc(p.address) + '</div></td><td><span class="tag ' + p.status + '">' + p.status + '</span></td><td>' +
-      (p.status === 'pending' ? '<div class="acts"><button class="btn sm ok" data-a="approve" data-id="' + p.id + '">Mark paid</button><button class="btn sm bad" data-a="reject" data-id="' + p.id + '">Reject</button></div>' : '') + '</td></tr>';
+async function vPayouts() {
+  var c = esc(cfg.settings.currency), f = encodeURIComponent(payFilter);
+  var r = await Promise.all([api('/admin/payouts?status=' + f), api('/admin/deposits?status=' + f), api('/admin/funds')]);
+  if (!r[0].ok) return '<div class="warn">Could not load payouts.</div>';
+  var rows = r[0].rows.map(function (p) {
+    return '<tr><td>' + new Date(p.time).toLocaleString() + '</td><td><b>' + esc(p.name) + '</b><div class="mono">' + esc(p.uid) + '</div></td><td><b>' + trim(p.amount) + ' ' + c + '</b></td><td>' + esc(p.network) + '<div class="mono">' + esc(p.address) + '</div></td><td><span class="tag ' + esc(p.status) + '">' + esc(p.status) + '</span></td><td>' +
+      (p.status === 'pending' ? '<div class="acts"><button class="btn sm ok" data-a="payout" data-v="paid" data-id="' + esc(p.id) + '">Mark paid</button><button class="btn sm bad" data-a="payout" data-v="reject" data-id="' + esc(p.id) + '">Reject</button></div>' : '') + '</td></tr>';
   }).join('') || '<tr><td colspan="6" class="hint">No payouts</td></tr>';
-  var funds = db.funds.slice(0, 10).map(function (f) { return '<div class="trow"><div><b>' + esc(f.name) + '</b><small>' + esc(f.note || '') + ' · ' + new Date(f.time).toLocaleString() + '</small></div><b>' + (f.amount >= 0 ? '+' : '') + trim(f.amount) + ' ' + c + '</b></div>'; }).join('');
-  var dep = db.deposits.filter(function (d) { return payFilter === 'all' || d.status === payFilter; }).map(function (d) {
-    return '<tr><td>' + new Date(d.time).toLocaleString() + '</td><td><b>' + esc(d.name) + '</b><div class="mono">' + esc(d.uid) + '</div></td><td><b>' + trim(d.amount) + ' ' + c + '</b></td><td>' + esc(d.network) + '<div class="mono">' + esc(d.txid) + '</div></td><td><span class="tag ' + d.status + '">' + d.status + '</span></td><td>' +
-      (d.status === 'pending' ? '<div class="acts"><button class="btn sm ok" data-a="depOk" data-id="' + d.id + '">Approve</button><button class="btn sm bad" data-a="depNo" data-id="' + d.id + '">Reject</button></div>' : '') + '</td></tr>';
+  var dep = (r[1].rows || []).map(function (d) {
+    return '<tr><td>' + new Date(d.time).toLocaleString() + '</td><td><b>' + esc(d.name) + '</b><div class="mono">' + esc(d.uid) + '</div></td><td><b>' + trim(d.amount) + ' ' + c + '</b></td><td>' + esc(d.network) + '<div class="mono">' + esc(d.txid) + '</div></td><td><span class="tag ' + esc(d.status) + '">' + esc(d.status) + '</span></td><td>' +
+      (d.status === 'pending' ? '<div class="acts"><button class="btn sm ok" data-a="deposit" data-v="approve" data-id="' + esc(d.id) + '">Approve</button><button class="btn sm bad" data-a="deposit" data-v="reject" data-id="' + esc(d.id) + '">Reject</button></div>' : '') + '</td></tr>';
   }).join('') || '<tr><td colspan="6" class="hint">No add-fund requests</td></tr>';
+  var funds = (r[2].rows || []).map(function (x) { return '<div class="trow"><div><b>' + esc(x.name) + '</b><small>' + esc(x.note || '') + ' &middot; ' + new Date(x.time).toLocaleString() + '</small></div><b>' + (x.amount >= 0 ? '+' : '') + trim(x.amount) + ' ' + c + '</b></div>'; }).join('');
   return '<h2>Payout &amp; Add Fund</h2><p class="hint">Approve withdrawals and credit balances manually</p>' +
-    '<div class="warn">Marking a payout as paid only updates the record here. Send the real USDT yourself from your wallet first.</div>' +
-    '<div class="panel"><div class="acts">' + ['pending', 'paid', 'rejected', 'all'].map(function (f) { return '<button class="btn sm ' + (payFilter === f ? '' : 'sec') + '" data-a="pf" data-v="' + f + '">' + f + '</button>'; }).join('') + '</div></div>' +
+    '<div class="warn">Marking a payout as paid only updates the record here. Send the real USDT yourself from your wallet first. Rejecting a payout refunds the user.</div>' +
+    '<div class="panel"><div class="acts">' + ['pending', 'paid', 'rejected', 'all'].map(function (x) { return '<button class="btn sm ' + (payFilter === x ? '' : 'sec') + '" data-a="pf" data-v="' + x + '">' + x + '</button>'; }).join('') + '</div></div>' +
     '<div class="panel"><h3>Add fund requests</h3><div class="scroll"><table class="tbl"><thead><tr><th>Time</th><th>User</th><th>Amount</th><th>Network / TXID</th><th>Status</th><th></th></tr></thead><tbody>' + dep + '</tbody></table></div></div>' +
     '<div class="panel"><h3>Payout requests</h3><div class="scroll"><table class="tbl"><thead><tr><th>Time</th><th>User</th><th>Amount</th><th>Address</th><th>Status</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></div>' +
-    '<div class="panel"><h3>Add fund to a user</h3><div class="form" id="fundForm"><label class="f"><span>User ID</span><input name="uid" list="ul" placeholder="start typing a name or id"></label><datalist id="ul">' + users().map(function (u) { return '<option value="' + esc(u.id) + '">' + esc(u.name) + '</option>'; }).join('') + '</datalist>' +
-    field('Amount (' + db.settings.currency + ')', 'amount', '', 'number', 'any') + field('Note', 'note', '') + '</div><button class="btn" style="margin-top:12px" data-a="addFund">Add fund</button></div>' +
+    '<div class="panel"><h3>Add fund to a user</h3><div class="form" id="fundForm">' + field('User ID (for example tg123456789)', 'uid', '') + field('Amount (' + cfg.settings.currency + ')', 'amount', '', 'number', 'any') + field('Note', 'note', '') + '</div><button class="btn" style="margin-top:12px" data-a="addFund">Add fund</button></div>' +
     '<div class="panel"><h3>Recent fund log</h3>' + (funds || '<p class="hint">Nothing yet</p>') + '</div>';
 }
 
 function vTasks() {
   return '<h2>Tasks Manage</h2><p class="hint">Users open the link, wait 6 seconds, then claim the reward</p><div class="panel">' +
-    db.tasks.map(function (k) {
-      return '<div class="rowf" data-id="' + k.id + '">' + field('Title', 'title', k.title) + field('Reward', 'reward', k.reward, 'number', 'any') + field('Link', 'link', k.link) +
+    cfg.tasks.map(function (k) {
+      return '<div class="rowf" data-id="' + esc(k.id) + '">' + field('Title', 'title', k.title) + field('Reward', 'reward', k.reward, 'number', 'any') + field('Link', 'link', k.link) +
         '<label class="tg"><input type="checkbox" name="active" style="width:auto" ' + (k.active ? 'checked' : '') + '>Active</label><button class="btn sm" data-a="saveTask">Save</button><button class="btn sm bad" data-a="delTask">Delete</button></div>';
     }).join('') + '<button class="btn sec" style="margin-top:12px" data-a="addTask">+ New task</button></div>';
 }
 
 function vSettings() {
-  var s = db.settings;
+  var s = cfg.settings;
   return '<h2>Settings</h2><p class="hint">Rewards, mining rate and app currency</p><div class="panel"><div class="form" id="setForm">' +
     field('App name', 'appName', s.appName) + field('App currency', 'currency', s.currency) +
     field('Reward per minute (mining)', 'perMinute', s.perMinute, 'number', 'any') + field('Reward per invite', 'perInvite', s.perInvite, 'number', 'any') +
     field('Mining session (hours)', 'sessionHours', s.sessionHours, 'number', 'any') + field('Min. amount to convert', 'minConvert', s.minConvert, 'number', 'any') +
-    field('Min. withdrawal', 'minWithdraw', s.minWithdraw, 'number', 'any') + field('Bot / Mini App link', 'botLink', s.botLink) + field('Deposit address (shown in Add Fund)', 'depositAddress', s.depositAddress) + field('Deposit network label', 'depositNetwork', s.depositNetwork) + field('Admin password', 'adminPass', s.adminPass) +
+    field('Min. withdrawal', 'minWithdraw', s.minWithdraw, 'number', 'any') + field('Bot link (https://t.me/BimboRichBot)', 'botLink', s.botLink) + field('Deposit address (shown in Add Fund)', 'depositAddress', s.depositAddress) + field('Deposit network label', 'depositNetwork', s.depositNetwork) +
     '</div><button class="btn" style="margin-top:14px" data-a="saveSet">Save settings</button></div>' +
-    '<div class="warn">Demo mode stores data in this browser only. Before launch, connect Supabase (see README) and replace this password with real admin authentication.</div>';
+    '<div class="warn">The admin password is the ADMIN_KEY variable on Render. To change it, edit it there and redeploy.</div>';
 }
 
 /* ---------- actions ---------- */
-document.addEventListener('click', function (e) {
+function replaceItem(list, id, patch) { return list.map(function (x) { return x.id === id ? Object.assign({}, x, patch) : x; }); }
+document.addEventListener('click', async function (e) {
   var b = e.target.closest('[data-a]'); if (!b) return;
-  var a = b.dataset.a, id = b.dataset.id || (b.closest('[data-id]') && b.closest('[data-id]').dataset.id), row = b.closest('[data-id]');
+  var a = b.dataset.a, id = b.dataset.id || (b.closest('[data-id]') && b.closest('[data-id]').dataset.id), row = b.closest('[data-id]'), j;
   switch (a) {
     case 'login': doLogin(); break;
-    case 'logout': try { sessionStorage.removeItem('a2z_admin'); } catch (er) {} render(); break;
+    case 'retry': cfg = null; render(); break;
+    case 'logout': token = ''; SS('bimbo_admin_token', null); cfg = null; render(); break;
     case 'nav': view = b.dataset.v; render(); break;
-    case 'tog': var k = b.dataset.k; mut(function (d) { if (k.indexOf('f.') === 0) d.settings.features[k.slice(2)] = !d.settings.features[k.slice(2)]; else d.settings[k] = !d.settings[k]; }, 'Updated'); break;
-    case 'addCh': mut(function (d) { d.channels.push({ id: D.uid(), name: 'New channel', link: 'https://t.me/' }); }); break;
-    case 'saveCh': var v1 = rowVals(row); mut(function (d) { var c = d.channels.filter(function (x) { return x.id === id; })[0]; if (c) { c.name = v1.name; c.link = v1.link; } }, 'Saved'); break;
-    case 'delCh': mut(function (d) { d.channels = d.channels.filter(function (x) { return x.id !== id; }); }, 'Deleted'); break;
-    case 'addTask': mut(function (d) { d.tasks.push({ id: D.uid(), title: 'New task', reward: 0.01, link: 'https://t.me/', active: true }); }); break;
-    case 'saveTask': var v2 = rowVals(row); mut(function (d) { var t = d.tasks.filter(function (x) { return x.id === id; })[0]; if (t) { t.title = v2.title; t.reward = v2.reward; t.link = v2.link; t.active = v2.active; } }, 'Saved'); break;
-    case 'delTask': mut(function (d) { d.tasks = d.tasks.filter(function (x) { return x.id !== id; }); }, 'Deleted'); break;
-    case 'addAd': mut(function (d) { d.ads.push({ id: D.uid(), title: 'New ad', text: 'Ad text', link: 'https://t.me/', active: true }); }); break;
-    case 'saveAd': var v3 = rowVals(row); mut(function (d) { var x = d.ads.filter(function (y) { return y.id === id; })[0]; if (x) { x.title = v3.title; x.text = v3.text; x.link = v3.link; x.active = v3.active; } }, 'Saved'); break;
-    case 'delAd': mut(function (d) { d.ads = d.ads.filter(function (x) { return x.id !== id; }); }, 'Deleted'); break;
+    case 'tog':
+      var k = b.dataset.k, v = {};
+      if (k.indexOf('f.') === 0) { v.features = {}; v.features[k.slice(2)] = !cfg.settings.features[k.slice(2)]; } else v[k] = !cfg.settings[k];
+      if (await saveCfg('settings', v)) { toast('Updated'); render(); } break;
+    case 'addCh': if (await saveCfg('channels', cfg.channels.concat([{ id: rid(), name: 'New channel', link: 'https://t.me/yourchannel' }]))) render(); break;
+    case 'saveCh': var v1 = rowVals(row); if (await saveCfg('channels', replaceItem(cfg.channels, id, { name: v1.name, link: v1.link }))) { toast('Saved'); render(); } break;
+    case 'delCh': if (await saveCfg('channels', cfg.channels.filter(function (x) { return x.id !== id; }))) { toast('Deleted'); render(); } break;
+    case 'addTask': if (await saveCfg('tasks', cfg.tasks.concat([{ id: rid(), title: 'New task', reward: 0.01, link: 'https://t.me/telegram', active: true }]))) render(); break;
+    case 'saveTask': var v2 = rowVals(row); if (await saveCfg('tasks', replaceItem(cfg.tasks, id, { title: v2.title, reward: v2.reward, link: v2.link, active: v2.active }))) { toast('Saved'); render(); } break;
+    case 'delTask': if (await saveCfg('tasks', cfg.tasks.filter(function (x) { return x.id !== id; }))) { toast('Deleted'); render(); } break;
+    case 'addAd': if (await saveCfg('ads', cfg.ads.concat([{ id: rid(), title: 'New ad', text: 'Ad text', link: 'https://t.me/telegram', active: true }]))) render(); break;
+    case 'saveAd': var v3 = rowVals(row); if (await saveCfg('ads', replaceItem(cfg.ads, id, { title: v3.title, text: v3.text, link: v3.link, active: v3.active }))) { toast('Saved'); render(); } break;
+    case 'delAd': if (await saveCfg('ads', cfg.ads.filter(function (x) { return x.id !== id; }))) { toast('Deleted'); render(); } break;
     case 'send':
       var ti = document.getElementById('bc_t').value.trim(), bo = document.getElementById('bc_b').value.trim();
       if (!ti || !bo) return toast('Title and message are required');
-      mut(function (d) { d.broadcasts.push({ id: D.uid(), title: ti, body: bo, time: Date.now() }); }, 'Broadcast sent'); break;
-    case 'delBc': mut(function (d) { d.broadcasts = d.broadcasts.filter(function (x) { return x.id !== id; }); }, 'Deleted'); break;
-    case 'ban': mut(function (d) { var u = d.users[id]; if (u) u.banned = !u.banned; }, 'Updated'); break;
+      if (await saveCfg('inapp', cfg.inapp.concat([{ id: rid(), title: ti, body: bo, time: Date.now() }]))) { toast('Broadcast sent'); render(); } break;
+    case 'delBc': if (await saveCfg('inapp', cfg.inapp.filter(function (x) { return x.id !== id; }))) { toast('Deleted'); render(); } break;
+    case 'moreUsers': loadUsers(true); break;
+    case 'ban': j = await api('/admin/user', { id: id, op: b.dataset.v }); if (j.ok) { toast('Updated'); loadUsers(false); } else fail(j); break;
     case 'setbal':
-      var cur = db.users[id] ? db.users[id].balance : 0, nv = prompt('New balance for this user:', cur);
-      if (nv === null) return; nv = parseFloat(nv); if (isNaN(nv) || nv < 0) return toast('Invalid number');
-      mut(function (d) { d.users[id].balance = r8(nv); }, 'Balance updated'); break;
-    case 'delUser': if (confirm('Delete this user permanently?')) mut(function (d) { delete d.users[id]; }, 'User deleted'); break;
+      var nv = prompt('New balance for this user:', b.dataset.b); if (nv === null) return;
+      nv = parseFloat(nv); if (isNaN(nv) || nv < 0) return toast('Invalid number');
+      j = await api('/admin/user', { id: id, op: 'balance', value: nv }); if (j.ok) { toast('Balance updated'); loadUsers(false); } else fail(j); break;
+    case 'delUser': if (confirm('Delete this user permanently?')) { j = await api('/admin/user', { id: id, op: 'delete' }); if (j.ok) { toast('User deleted'); loadUsers(false); } else fail(j); } break;
     case 'pf': payFilter = b.dataset.v; render(); break;
-    case 'approve': mut(function (d) { var p = d.payouts.filter(function (x) { return x.id === id; })[0]; if (p) p.status = 'paid'; }, 'Marked as paid'); break;
-    case 'reject': mut(function (d) { var p = d.payouts.filter(function (x) { return x.id === id; })[0]; if (p && p.status === 'pending') { p.status = 'rejected'; if (d.users[p.uid]) d.users[p.uid].balance = r8(d.users[p.uid].balance + p.amount); } }, 'Rejected & refunded'); break;
-    case 'depOk': mut(function (d) { var p = d.deposits.filter(function (x) { return x.id === id; })[0]; if (p && p.status === 'pending' && d.users[p.uid]) { p.status = 'paid'; d.users[p.uid].balance = r8(d.users[p.uid].balance + p.amount); d.funds.unshift({ id: D.uid(), uid: p.uid, name: p.name, amount: p.amount, note: 'Deposit ' + p.txid, time: Date.now() }); } }, 'Deposit approved and credited'); break;
-    case 'depNo': mut(function (d) { var p = d.deposits.filter(function (x) { return x.id === id; })[0]; if (p && p.status === 'pending') p.status = 'rejected'; }, 'Deposit rejected'); break;
+    case 'payout': j = await api('/admin/payout', { id: id, op: b.dataset.v }); if (j.ok) { toast(b.dataset.v === 'paid' ? 'Marked as paid' : 'Rejected and refunded'); render(); } else fail(j); break;
+    case 'deposit': j = await api('/admin/deposit', { id: id, op: b.dataset.v }); if (j.ok) { toast(b.dataset.v === 'approve' ? 'Deposit approved and credited' : 'Deposit rejected'); render(); } else fail(j); break;
     case 'addFund':
       var f = rowVals(document.getElementById('fundForm'));
-      if (!db.users[f.uid]) return toast('User ID not found'); if (!f.amount) return toast('Enter an amount');
-      mut(function (d) { var u = d.users[f.uid]; u.balance = r8(u.balance + f.amount); d.funds.unshift({ id: D.uid(), uid: u.id, name: u.name, amount: f.amount, note: f.note, time: Date.now() }); }, 'Fund added'); break;
+      if (!f.uid || !f.amount) return toast('Enter a user ID and an amount');
+      j = await api('/admin/fund', { uid: f.uid.trim(), amount: f.amount, note: f.note }); if (j.ok) { toast('Fund added'); render(); } else fail(j); break;
     case 'saveSet':
-      var s = rowVals(document.getElementById('setForm'));
-      if (!s.adminPass) return toast('Password cannot be empty');
-      mut(function (d) { Object.keys(s).forEach(function (k) { d.settings[k] = s[k]; }); }, 'Settings saved'); break;
-    case 'reset': if (confirm('Delete ALL data and restore defaults?')) { D.reset(); render(); toast('Reset done'); } break;
+      if (await saveCfg('settings', rowVals(document.getElementById('setForm')))) { toast('Settings saved'); render(); } break;
   }
 });
 document.addEventListener('input', function (e) {
-  if (e.target.id === 'q') { q = e.target.value; var t = document.getElementById('utbl'); if (t) t.innerHTML = userRows(); }
+  if (e.target.id === 'q') { q = e.target.value; clearTimeout(qT); qT = setTimeout(function () { loadUsers(false); }, 350); }
 });
-window.addEventListener('storage', function (e) { if (e.key === 'a2z_db_v1' && authed() && (view === 'dash' || view === 'payouts' || view === 'users') && !document.activeElement.matches('input,textarea')) render(); });
 render();
 })();

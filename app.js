@@ -1,11 +1,11 @@
 (function () {
 'use strict';
 var $ = function (s, r) { return (r || document).querySelector(s); };
-var D = DB, app = $('#app'), tg = window.Telegram && window.Telegram.WebApp;
-var db = D.reload();
-var ui = { tab: 'home', pick: null, opened: {}, anim: true, sig: '', wtab: 'add', wnet: 'TRC20', sheet: null, pushed: false };
+var API = window.API, app = $('#app'), tg = window.Telegram && window.Telegram.WebApp;
+var db = { settings: { appName: 'BimboRich', currency: 'USDT', perMinute: 0.00001, perInvite: 0.05, sessionHours: 24, minConvert: 0.0005, minWithdraw: 1, botLink: 'https://t.me/BimboRichBot', depositAddress: '', depositNetwork: 'TRC20', forceJoin: false, maintenance: false, features: { mining: true, game: true, tasks: true, invite: true } }, channels: [], tasks: [], ads: [], inapp: [], lb: { top: [], rank: 0 }, me: null };
+var ui = { tab: 'home', pick: null, opened: {}, anim: true, wtab: 'add', wnet: 'TRC20', sheet: null, pushed: false, skew: 0, busy: false, lastActive: false, hidAt: 0 };
 var r8 = function (x) { return +(+x).toFixed(8); };
-var fmt = D.fmt;
+var fmt = function (n, d) { return Number(n || 0).toFixed(d === undefined ? 6 : d); };
 var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
 var trim = function (x) { return (+x).toFixed(8).replace(/0+$/, '').replace(/\.$/, '') || '0'; };
 var LANGS = I18N.LANGS, T = I18N.T;
@@ -53,22 +53,15 @@ var ICO = {
 };
 var ic = function (n, c) { return '<svg class="i ' + (c || '') + '" viewBox="0 0 24 24" aria-hidden="true">' + ICO[n] + '</svg>'; };
 
-/* ---------- identity ---------- */
+/* ---------- identity (the server knows who we are from Telegram's signed initData) ---------- */
 var qs = new URLSearchParams(location.search);
-var tgu = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
-var myId;
-if (tgu) myId = 'tg' + tgu.id;
-else {
-  try { myId = localStorage.getItem('a2z_me'); } catch (e) {}
-  if (!myId) { myId = 'u_' + D.uid(); try { localStorage.setItem('a2z_me', myId); } catch (e) {} }
-}
-var me = function () { return db.users[myId]; };
+var me = function () { return db.me; };
+var now = function () { return Date.now() + ui.skew; };
 var lang = function () { return ui.pick || (me() && me().lang) || 'en'; };
 var t = function (k, v) {
   var l = lang(), s = (T[l] && T[l][k]) || T.en[k] || k; v = v || {};
   return s.replace(/\{(\w+)\}/g, function (_, x) { return v[x] == null ? '' : v[x]; });
 };
-var mut = function (fn) { db = D.reload(); fn(db.users[myId]); D.save(); };
 
 /* ---------- helpers ---------- */
 var hap = function (s) { try { tg && tg.HapticFeedback && tg.HapticFeedback.impactOccurred(s || 'light'); } catch (e) {} };
@@ -97,17 +90,15 @@ function applyTheme() {
 function applyLang() { var l = lang(); document.documentElement.lang = l; document.documentElement.dir = l === 'ur' ? 'rtl' : 'ltr'; }
 if (mq.addEventListener) mq.addEventListener('change', applyTheme);
 
-/* ---------- mining engine ---------- */
-function tick(u) {
-  var m = u.mining; if (!m.active) return;
-  var s = db.settings, end = m.start + s.sessionHours * 3600e3, now = Math.min(Date.now(), end);
-  var mins = Math.floor((now - m.lastTick) / 60000);
-  if (mins > 0) { u.pending = r8(u.pending + mins * s.perMinute); m.lastTick += mins * 60000; }
-  if (Date.now() >= end) m.active = false;
-}
-function due(u) {
-  var m = u.mining; if (!m.active) return false;
-  return (Date.now() - m.lastTick >= 60000) || (Date.now() >= m.start + db.settings.sessionHours * 3600e3);
+/* ---------- mining (the server is the source of truth; this only computes what to show) ---------- */
+function eff(u) {
+  var m = u.mining, p = u.pending, act = m.active, last = m.lastTick, s = db.settings;
+  if (act) {
+    var end = m.start + s.sessionHours * 3600e3, n = Math.min(now(), end), mins = Math.floor((n - last) / 60000);
+    if (mins > 0) { p = r8(p + mins * s.perMinute); last += mins * 60000; }
+    if (now() >= end) act = false;
+  }
+  return { pending: p, active: act, lastTick: last };
 }
 function hms(ms) {
   ms = Math.max(0, ms); var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); s = s % 60;
@@ -121,7 +112,7 @@ function gate(icon, msg) {
   ui.anim = false;
 }
 function render() {
-  var u = me(); applyTheme(); applyLang();
+  var u = me(); if (!u) return; applyTheme(); applyLang();
   if (db.settings.maintenance) return gate('wrench', t('maint'));
   if (u.banned) return gate('ban', t('banned'));
   if (!u.lang) return viewLang();
@@ -154,7 +145,7 @@ function viewJoin() {
 
 function viewMain() {
   var u = me();
-  var unread = db.broadcasts.some(function (b) { return u.seen.indexOf(b.id) < 0; });
+  var unread = db.inapp.some(function (b) { return u.seen.indexOf(b.id) < 0; });
   var c = esc(db.settings.currency);
   app.innerHTML = '<div class="shell"><header class="top prof ' + A() + '"><div class="avr">' + av(u, 'lg') + '</div>' +
     '<div class="pcol"><span class="npill">' + esc(u.name) + '</span><div class="bline"><span class="cur">' + ic('gem') + '</span><div><b><span id="bal">' + fmt(u.balance, 6) + '</span> ' + c + '</b><small>' + t('balance') + '</small></div></div></div>' +
@@ -167,6 +158,7 @@ function viewMain() {
 }
 function renderTab() {
   var u = me(), v = $('#view'); if (!v) return;
+  ui.lastActive = eff(u).active;
   var h = ui.tab === 'home' ? viewHome(u) : ui.tab === 'tasks' ? viewTasks(u) : ui.tab === 'invite' ? viewInvite(u) : viewSettings(u);
   v.innerHTML = h; ui.anim = false;
   document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('on', b.dataset.v === ui.tab); });
@@ -177,12 +169,12 @@ function off() { return '<div class="card empty rise">' + ic('lock', 'big') + '<
 function level(u) { return 1 + Math.floor(u.invites / 5); }
 function incParts(v) { var s = (+v).toFixed(9), i = s.indexOf('.'); return [s.slice(0, i + 5), s.slice(i + 5)]; }
 function incVal(u) {
-  var m = u.mining, v = u.pending;
-  if (m.active) v += db.settings.perMinute * Math.min(1, Math.max(0, (Date.now() - m.lastTick) / 60000));
+  var e = eff(u), v = e.pending;
+  if (e.active) v += db.settings.perMinute * Math.min(1, Math.max(0, (now() - e.lastTick) / 60000));
   return v;
 }
 function incomeCard(u) {
-  var s = db.settings, c = esc(s.currency), on = u.mining.active, pm = s.perMinute, p = incParts(incVal(u));
+  var s = db.settings, c = esc(s.currency), on = eff(u).active, pm = s.perMinute, p = incParts(incVal(u));
   function chip(icon, v, l) { return '<span class="chip">' + ic(icon, 'sm') + '<b>' + trim(v) + '</b><small>' + l + '</small></span>'; }
   return '<section class="card inc ' + A() + '" style="--d:.04s">' +
     '<div class="irow wrap first">' + chip('clock', pm * 60, t('hr')) + chip('cal', pm * 1440, t('day')) + chip('trend', pm * 43200, t('month')) + '</div>' +
@@ -196,9 +188,9 @@ function incomeCard(u) {
 }
 function bars(on) { return '<div class="bars ' + (on ? 'on' : '') + '">' + [38, 55, 44, 70, 52, 86, 64].map(function (h, i) { return '<i style="height:' + h + '%;--i:' + i + '"></i>'; }).join('') + '</div>'; }
 function twoCards(u) {
-  var s = db.settings, c = esc(s.currency), on = u.mining.active;
+  var s = db.settings, c = esc(s.currency), on = eff(u).active;
   return '<div class="duo ' + A() + '" style="--d:.1s">' +
-    '<div class="bc pc"><div class="bi">' + ic('gem') + '</div><small>' + t('pending') + '</small><b><span id="pbal">' + fmt(u.pending, 6) + '</span></b><span class="rate">' + trim(s.perMinute * 1440) + ' ' + c + ' / ' + t('day') + '</span>' + bars(on) + '</div>' +
+    '<div class="bc pc"><div class="bi">' + ic('gem') + '</div><small>' + t('pending') + '</small><b><span id="pbal">' + fmt(eff(u).pending, 6) + '</span></b><span class="rate">' + trim(s.perMinute * 1440) + ' ' + c + ' / ' + t('day') + '</span>' + bars(on) + '</div>' +
     '<div class="bc mc"><div class="bi">' + ic('wallet') + '</div><small>' + t('balance') + '</small><b id="bal2">' + fmt(u.balance, 6) + '</b><span class="rate">' + c + '</span>' + bars(false) + '</div></div>' +
     '<div class="duo btns ' + A() + '" style="--d:.14s"><button class="blue" data-a="wadd">' + ic('down') + t('add_fund') + '</button><button class="lime" data-a="wpay">' + ic('up') + t('payout') + '</button></div>';
 }
@@ -219,12 +211,12 @@ function howSheet() {
 
 function viewTasks(u) {
   if (!db.settings.features.tasks) return off();
-  var c = esc(db.settings.currency), list = db.tasks.filter(function (x) { return x.active; }), now = Date.now();
+  var c = esc(db.settings.currency), list = db.tasks.filter(function (x) { return x.active; }), nw = now();
   var rows = list.map(function (k) {
     var st = u.tasks[k.id], btn;
     if (st && st.state === 'claimed') btn = '<span class="tb done">' + ic('check') + t('done') + '</span>';
     else if (st && st.state === 'started') {
-      var left = Math.ceil((6000 - (now - st.at)) / 1000);
+      var left = Math.ceil((6000 - (nw - st.at)) / 1000);
       btn = left > 0 ? '<button class="tb wait" disabled>' + left + 's</button>' : '<button class="tb claim" data-a="claim" data-v="' + k.id + '">' + t('claim') + '</button>';
     } else btn = '<button class="tb" data-a="task" data-v="' + k.id + '">' + t('go') + '</button>';
     return '<div class="trow"><div class="ti">' + ic('target') + '</div><div class="tt"><b>' + esc(k.title) + '</b><small>+' + trim(k.reward) + ' ' + c + '</small></div>' + btn + '</div>';
@@ -235,8 +227,7 @@ function viewTasks(u) {
 function viewInvite(u) {
   if (!db.settings.features.invite) return off();
   var s = db.settings, c = esc(s.currency), link = refUrl(u.id);
-  var arr = Object.keys(db.users).map(function (k) { return db.users[k]; }).filter(function (x) { return !x.banned; }).sort(function (a, b) { return b.invites - a.invites; });
-  var rank = arr.findIndex(function (x) { return x.id === u.id; }) + 1;
+  var arr = db.lb.top, rank = db.lb.rank;
   function row(x, i, me_) { return '<div class="rrow ' + (me_ ? 'me' : '') + '"><div class="rk r' + (i < 3 ? i + 1 : 0) + '">' + (i + 1) + '</div>' + av(x, 'sm') + '<div class="nm">' + esc(x.name) + (me_ ? ' · ' + t('you') : '') + '</div><div class="ct">' + x.invites + ' <small>' + t('invs') + '</small></div></div>'; }
   var top = arr.slice(0, 10).map(function (x, i) { return row(x, i, x.id === u.id); }).join('');
   if (rank > 10) top += row(u, rank - 1, true);
@@ -256,7 +247,7 @@ function viewSettings(u) {
     srow('globe', '#0a84ff', t('lang'), '<span class="sv">' + cur[2] + '</span>' + ic('chev', 'go'), 'openLang') + '</div>' +
     '<h4 class="sec">' + t('theme') + '</h4><div class="list ' + A() + '" style="--d:.1s;padding:14px 0 0"><div class="seg">' +
     [['light', 'sun', t('light')], ['dark', 'moon', t('dark')], ['system', 'phone', t('system')]].map(function (x) { return '<button class="' + (u.theme === x[0] ? 'on' : '') + '" data-a="theme" data-v="' + x[0] + '">' + ic(x[1]) + x[2] + '</button>'; }).join('') +
-    '</div></div><div class="ver">' + esc(db.settings.appName) + ' · v1.2</div>';
+    '</div></div><div class="ver">' + esc(db.settings.appName) + ' · v2.0</div>';
 }
 
 /* ---------- sheets ---------- */
@@ -309,16 +300,17 @@ function walletSheet() {
 }
 
 function historySheet() {
-  var u = me(), c = esc(db.settings.currency), rows = [];
-  db.deposits.forEach(function (d) { if (d.uid === u.id) rows.push({ k: 'add', amt: d.amount, st: d.status, time: d.time, sub: d.network }); });
-  db.payouts.forEach(function (p) { if (p.uid === u.id) rows.push({ k: 'pay', amt: p.amount, st: p.status, time: p.time, sub: p.network }); });
-  db.funds.forEach(function (f) { if (f.uid === u.id) rows.push({ k: 'add', amt: f.amount, st: 'paid', time: f.time, sub: t('admin_credit') }); });
-  rows.sort(function (a, b) { return b.time - a.time; });
-  var stl = { pending: 'st_pending', paid: 'st_done', rejected: 'st_rejected' };
-  var list = rows.slice(0, 40).map(function (r) {
-    return '<div class="hitem"><div class="hico ' + r.k + '">' + ic(r.k === 'add' ? 'down' : 'up') + '</div><div class="hmid"><b>' + (r.k === 'add' ? t('add_fund') : t('payout')) + '</b><small>' + esc(r.sub) + ' · ' + new Date(r.time).toLocaleDateString() + '</small></div><div class="hr"><b>' + (r.k === 'add' ? '+' : '-') + trim(Math.abs(r.amt)) + ' ' + c + '</b><span class="stp ' + r.st + '">' + t(stl[r.st] || 'st_pending') + '</span></div></div>';
-  }).join('');
-  sheet('<div class="wh"><button class="ib sm" data-a="wallet" aria-label="' + t('back') + '">' + ic('back') + '</button><h3>' + t('history') + '</h3><span class="ib sm ghostib"></span></div>' + (list ? '<div class="list" style="margin:0">' + list + '</div>' : '<div class="empty">' + t('none') + '</div>'), 'history');
+  var head = '<div class="wh"><button class="ib sm" data-a="wallet" aria-label="' + t('back') + '">' + ic('back') + '</button><h3>' + t('history') + '</h3><span class="ib sm ghostib"></span></div>';
+  sheet(head + '<div class="ld"></div>', 'history');
+  API.call('history', {}, { timeout: 30000 }).then(function (r) {
+    if (ui.sheet !== 'history') return;
+    var c = esc(db.settings.currency), rows = r.ok ? r.rows : [];
+    var stl = { pending: 'st_pending', paid: 'st_done', rejected: 'st_rejected' };
+    var list = rows.map(function (x) {
+      return '<div class="hitem"><div class="hico ' + x.k + '">' + ic(x.k === 'add' ? 'down' : 'up') + '</div><div class="hmid"><b>' + (x.k === 'add' ? t('add_fund') : t('payout')) + '</b><small>' + esc(x.sub === 'admin' ? t('admin_credit') : x.sub) + ' · ' + new Date(x.time).toLocaleDateString() + '</small></div><div class="hr"><b>' + (x.k === 'add' ? '+' : '-') + trim(Math.abs(x.amt)) + ' ' + c + '</b><span class="stp ' + x.st + '">' + t(stl[x.st] || 'st_pending') + '</span></div></div>';
+    }).join('');
+    sheet(head + (list ? '<div class="list" style="margin:0">' + list + '</div>' : '<div class="empty">' + t('none') + '</div>'), 'history');
+  });
 }
 function msgSheet(list) {
   sheet('<h3>' + t('msgs') + '</h3>' + (list.length ? list.map(function (b) { return '<div class="msg"><b>' + esc(b.title) + '</b><p>' + esc(b.body) + '</p><small>' + new Date(b.time).toLocaleString() + '</small></div>'; }).join('') : '<div class="empty">' + t('none') + '</div>'));
@@ -346,25 +338,26 @@ function confetti() {
   cx.globalAlpha = 1; requestAnimationFrame(loop);
 })();
 
-/* ---------- live ticker ---------- */
+/* ---------- live ticker (display only, no saving) ---------- */
 function live(noRender) {
   var u = me(); if (!u || !u.lang) return;
-  if (due(u)) { var was = u.mining.active; mut(tick); u = me(); if (!noRender && was && !u.mining.active && ui.tab === 'home') { renderTab(); return; } }
+  var e = eff(u);
+  if (ui.lastActive !== e.active) { ui.lastActive = e.active; if (!noRender && ui.tab === 'home' && !$('#sheet')) { renderTab(); return; } }
   var b = $('#bal'); if (b) b.textContent = fmt(u.balance, 6);
   var b2 = $('#bal2'); if (b2) b2.textContent = fmt(u.balance, 6);
-  var pb = $('#pbal'); if (pb) pb.textContent = fmt(u.pending, 6);
+  var pb = $('#pbal'); if (pb) pb.textContent = fmt(e.pending, 6);
   var bar = $('#bar');
   if (bar) {
     var left = $('#left'), elp = $('#elp'), m = u.mining, total = db.settings.sessionHours * 3600e3;
-    if (m.active) {
-      var el = Math.min(total, Date.now() - m.start);
+    if (e.active) {
+      var el = Math.min(total, now() - m.start);
       bar.style.width = (el / total * 100).toFixed(2) + '%';
       elp.textContent = hms(el) + ' ' + t('elapsed'); left.textContent = hms(total - el) + ' ' + t('left');
     } else { bar.style.width = '0%'; left.textContent = db.settings.sessionHours + 'h'; }
   }
   incTick();
   if (ui.tab === 'tasks') {
-    var pend = db.tasks.some(function (k) { var st = u.tasks[k.id]; return st && st.state === 'started' && Date.now() - st.at < 7000; });
+    var pend = db.tasks.some(function (k) { var st = u.tasks[k.id]; return st && st.state === 'started' && now() - st.at < 7000; });
     if (pend && !noRender) renderTab();
   }
 }
@@ -372,80 +365,109 @@ setInterval(function () { live(); }, 1000);
 function incTick() { var A_ = $('#incA'); if (!A_) return; var u = me(); if (!u) return; var p = incParts(incVal(u)); A_.textContent = p[0]; $('#incB').textContent = p[1]; }
 setInterval(incTick, 100);
 
-/* ---------- admin-change polling + broadcast ---------- */
-function signature() { var u = me(); return JSON.stringify([db.settings, db.channels, db.tasks, db.ads, db.broadcasts.length, u.banned]); }
-function checkBroadcast() {
-  var u = me(); if (!u.lang || u.banned) return;
-  var un = db.broadcasts.filter(function (b) { return u.seen.indexOf(b.id) < 0; });
-  if (un.length && u.notif && !$('#sheet')) { msgSheet(un.slice().reverse()); mut(function (x) { un.forEach(function (b) { x.seen.push(b.id); }); }); var d = $('.dot'); if (d) d.remove(); }
+/* ---------- server calls ---------- */
+var ERR = { min_c: 'min_c', off: 'off', set_addr: 'set_addr', min_w: 'min_w', insuff: 'insuff', min_dep: 'min_dep', need_txid: 'need_txid', maint: 'maint', banned: 'banned', join_fail: 'join_fail', dup_tx: 'dup_tx', too_many: 'too_many', wait: 'err_wait', net: 'err_net' };
+function apply(r) {
+  if (r.now) ui.skew = r.now - Date.now();
+  if (r.me) db.me = r.me;
+  if (r.cfg) { db.settings = r.cfg.settings; db.channels = r.cfg.channels; db.tasks = r.cfg.tasks; db.ads = r.cfg.ads; db.inapp = r.cfg.inapp; }
+  if (r.lb) db.lb = r.lb;
 }
-setInterval(function () {
-  db = D.reload(); var sg = signature();
-  if (sg !== ui.sig) { ui.sig = sg; if (!$('#sheet')) render(); }
-  checkBroadcast();
-}, 4000);
+function act(name, body, done) {
+  if (ui.busy) return;
+  ui.busy = true;
+  API.call(name, body, { timeout: 30000 }).then(function (r) {
+    ui.busy = false; apply(r);
+    if (!r.ok) {
+      if (r.err === 'auth' || r.err === 'noserver') return fatal(r.err);
+      toast(t(ERR[r.err] || 'err_server', { m: r.m, n: (r.failed || []).join(', ') }));
+      if (r.err === 'banned' || r.err === 'maint') return render();
+      if (r.me) live(true);
+      return;
+    }
+    if (done) done(r);
+  });
+}
+function quiet(name, body) { API.call(name, body, { timeout: 30000 }).then(function (r) { if (r.ok && r.me) db.me = r.me; }); }
+function loading(wake) {
+  app.innerHTML = '<div class="shell center"><div class="hero"><div class="logo">' + ic('gem') + '</div><h1>' + t(wake ? 'waking' : 'loading') + '</h1><div class="ld"></div></div></div>';
+}
+function fatal(err) {
+  var key = err === 'noserver' ? 'err_noserver' : err === 'auth' ? 'err_auth' : 'err_net';
+  app.innerHTML = '<div class="shell center"><div class="hero rise"><div class="logo">' + ic('help') + '</div><h1>' + t(key) + '</h1></div><button class="cta rise" data-a="retry">' + t('retry') + '</button></div>';
+}
+function loadState(first) {
+  var wk = first && setTimeout(function () { if (!me()) loading(true); }, 3500);
+  API.call('state', { ref: qs.get('ref') || '' }, { timeout: 80000 }).then(function (r) {
+    clearTimeout(wk);
+    if (!r.ok) return fatal(r.err);
+    apply(r); render(); setTimeout(checkBroadcast, 800);
+  });
+}
+
+/* ---------- periodic refresh (admin changes, in-app messages) ---------- */
+function sig() { var u = me(); return JSON.stringify([db.settings, db.channels, db.tasks, db.ads, db.inapp.length, u.banned, u.mining.active]); }
+function checkBroadcast() {
+  var u = me(); if (!u || !u.lang || u.banned) return;
+  var un = db.inapp.filter(function (b) { return u.seen.indexOf(b.id) < 0; });
+  if (un.length && u.notif && !$('#sheet')) { msgSheet(un.slice().reverse()); u.seen = db.inapp.map(function (b) { return b.id; }); quiet('seen', {}); var d = $('.dot'); if (d) d.remove(); }
+}
+function refresh() {
+  if (document.hidden || ui.busy || !me()) return;
+  API.call('state', {}, { timeout: 30000 }).then(function (r) {
+    if (!r.ok) { if (r.err === 'auth') fatal('auth'); return; }
+    var before = sig(); apply(r);
+    if (before !== sig()) { if (!$('#sheet')) render(); } else live(true);
+    checkBroadcast();
+  });
+}
+setInterval(refresh, 60000);
+document.addEventListener('visibilitychange', function () { if (document.hidden) ui.hidAt = Date.now(); else if (Date.now() - ui.hidAt > 30000) refresh(); });
 
 /* ---------- actions ---------- */
 document.addEventListener('click', function (e) {
   var b = e.target.closest('[data-a]'); if (!b || b.disabled) return;
   var a = b.dataset.a, v = b.dataset.v; hap('light');
   switch (a) {
+    case 'retry': loading(false); loadState(true); break;
     case 'pick': ui.pick = v; viewLang(); break;
-    case 'langOk': mut(function (u) { u.lang = ui.pick; }); ui.pick = null; ui.anim = true; render(); break;
+    case 'langOk': act('prefs', { lang: ui.pick }, function () { ui.pick = null; ui.anim = true; render(); }); break;
     case 'ch': var ch = db.channels.filter(function (c) { return c.id === v; })[0]; if (ch) openLink(ch.link); ui.opened[v] = true; viewJoin(); break;
-    case 'joinOk': mut(function (u) { u.joined = true; }); ui.anim = true; render(); break;
+    case 'joinOk': act('join', {}, function () { ui.anim = true; render(); }); break;
     case 'tab': ui.tab = v; ui.anim = true; renderTab(); break;
-    case 'mine': if (!db.settings.features.mining) return toast(t('off')); mut(function (u) { var n = Date.now(); u.mining = { active: true, start: n, lastTick: n }; }); ui.anim = false; renderTab(); break;
-    case 'stop': mut(function (u) { tick(u); u.mining.active = false; }); renderTab(); break;
-    case 'convert': var u0 = me(); tick(u0);
-      if (u0.pending < db.settings.minConvert) { toast(t('min_c', { m: trim(db.settings.minConvert) + ' ' + db.settings.currency })); break; }
-      mut(function (u) { tick(u); u.balance = r8(u.balance + u.pending); u.pending = 0; }); confetti(); hap('medium'); toast(t('converted')); live(); break;
-    case 'task': var k = db.tasks.filter(function (x) { return x.id === v; })[0]; if (!k) break; openLink(k.link);
-      mut(function (u) { u.tasks[v] = { state: 'started', at: Date.now() }; }); renderTab(); break;
-    case 'claim': var k2 = db.tasks.filter(function (x) { return x.id === v; })[0]; var st = me().tasks[v];
-      if (!k2 || !st || st.state !== 'started' || Date.now() - st.at < 6000) break;
-      mut(function (u) { u.balance = r8(u.balance + k2.reward); u.tasks[v] = { state: 'claimed', at: Date.now() }; }); confetti(); hap('medium'); toast(t('rewarded') + ' +' + trim(k2.reward)); renderTab(); break;
+    case 'mine': if (!db.settings.features.mining) return toast(t('off')); act('mine', {}, function () { ui.anim = false; renderTab(); }); break;
+    case 'stop': act('stop', {}, function () { renderTab(); }); break;
+    case 'convert': act('convert', {}, function () { confetti(); hap('medium'); toast(t('converted')); renderTab(); }); break;
+    case 'task': var k = db.tasks.filter(function (x) { return x.id === v; })[0]; if (!k) break; openLink(k.link); act('task_start', { id: v }, function () { renderTab(); }); break;
+    case 'claim': act('task_claim', { id: v }, function (r) { confetti(); hap('medium'); toast(t('rewarded') + ' +' + trim(r.reward)); renderTab(); }); break;
     case 'copy': copyText(refLink(), t('copied')); break;
     case 'copyAddr': copyText(db.settings.depositAddress, t('copied')); break;
     case 'share': shareLink(); break;
-    case 'theme': mut(function (u) { u.theme = v; }); applyTheme(); renderTab(); break;
-    case 'notifToggle': mut(function (u) { u.notif = !u.notif; }); renderTab(); break;
+    case 'theme': me().theme = v; applyTheme(); renderTab(); quiet('prefs', { theme: v }); break;
+    case 'notifToggle': me().notif = !me().notif; renderTab(); quiet('prefs', { notif: me().notif }); break;
     case 'openLang': sheet('<h3>' + t('lang') + '</h3><div class="list">' + langList('setLang', me().lang) + '</div>'); break;
-    case 'setLang': mut(function (u) { u.lang = v; }); closeSheet(); render(); break;
+    case 'setLang': me().lang = v; closeSheet(); render(); quiet('prefs', { lang: v }); break;
     case 'wallet': walletSheet(); break;
     case 'wadd': ui.wtab = 'add'; walletSheet(); break;
     case 'wpay': ui.wtab = 'pay'; walletSheet(); break;
     case 'how': howSheet(); break;
     case 'wtab': ui.wtab = v; walletSheet(); break;
     case 'history': historySheet(); break;
-    case 'saveWallet': mut(function (u) { u.wallet = { address: $('#w_addr').value.trim(), network: $('#w_net').value }; }); toast(t('saved')); break;
+    case 'saveWallet': act('wallet', { address: $('#w_addr').value.trim(), network: $('#w_net').value }, function () { toast(t('saved')); }); break;
     case 'withdraw': doWithdraw(); break;
     case 'deposit': doDeposit(); break;
-    case 'bell': msgSheet(db.broadcasts.slice().reverse()); mut(function (u) { db.broadcasts.forEach(function (x) { if (u.seen.indexOf(x.id) < 0) u.seen.push(x.id); }); }); var dt = $('.dot'); if (dt) dt.remove(); break;
+    case 'bell': msgSheet(db.inapp.slice().reverse()); me().seen = db.inapp.map(function (x) { return x.id; }); quiet('seen', {}); var dt = $('.dot'); if (dt) dt.remove(); break;
     case 'ad': openLink(v); break;
     case 'close': closeSheet(); break;
   }
 });
 function doWithdraw() {
-  var u = me(), s = db.settings, amt = r8(parseFloat($('#w_amt').value));
-  var addr = ($('#w_addr') && $('#w_addr').value.trim()) || u.wallet.address;
-  if (!addr) return toast(t('set_addr'));
-  if (!(amt >= s.minWithdraw)) return toast(t('min_w', { m: trim(s.minWithdraw) + ' ' + s.currency }));
-  if (amt > u.balance) return toast(t('insuff'));
-  var net = ($('#w_net') && $('#w_net').value) || u.wallet.network;
-  mut(function (x) {
-    x.wallet = { address: addr, network: net }; x.balance = r8(x.balance - amt);
-    db.payouts.unshift({ id: D.uid(), uid: x.id, name: x.name, amount: amt, address: addr, network: net, status: 'pending', time: Date.now() });
-  });
-  toast(t('wd_sent')); walletSheet(); renderTab();
+  var amt = r8(parseFloat($('#w_amt').value));
+  act('withdraw', { amount: isNaN(amt) ? 0 : amt, address: $('#w_addr') ? $('#w_addr').value.trim() : '', network: $('#w_net') ? $('#w_net').value : 'TRC20' }, function () { toast(t('wd_sent')); walletSheet(); renderTab(); });
 }
 function doDeposit() {
-  var amt = r8(parseFloat($('#d_amt').value)), tx = $('#d_tx').value.trim(), net = $('#d_net').value;
-  if (!(amt > 0)) return toast(t('min_dep'));
-  if (tx.length < 6) return toast(t('need_txid'));
-  ui.wnet = net;
-  mut(function (x) { db.deposits.unshift({ id: D.uid(), uid: x.id, name: x.name, amount: amt, network: net, txid: tx, status: 'pending', time: Date.now() }); });
-  toast(t('dep_sent')); historySheet();
+  var amt = r8(parseFloat($('#d_amt').value)), net = $('#d_net').value; ui.wnet = net;
+  act('deposit', { amount: isNaN(amt) ? 0 : amt, txid: $('#d_tx').value.trim(), network: net }, function () { toast(t('dep_sent')); historySheet(); });
 }
 // https://t.me/<bot> -> ?start=ref_ID (the bot opens the app); https://t.me/<bot>/<app> -> ?startapp=ref_ID
 function refUrl(id) {
@@ -476,16 +498,6 @@ if (tg) {
   try { ['safeAreaChanged', 'contentSafeAreaChanged', 'fullscreenChanged'].forEach(function (ev) { tg.onEvent(ev, applyInsets); }); } catch (e) {}
   applyInsets();
 }
-db = D.reload();
-if (!db.users[myId]) {
-  var nm = tgu ? [tgu.first_name, tgu.last_name].filter(Boolean).join(' ') : 'Guest ' + myId.slice(-4);
-  var nu = D.newUser(myId, nm, tgu && tgu.username, tgu && tgu.photo_url);
-  var ref = String((tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || qs.get('ref') || '').replace(/^ref_/, '');
-  var inv = db.users[ref];
-  if (inv && ref !== myId) { inv.balance = r8(inv.balance + db.settings.perInvite); inv.invites++; nu.refBy = ref; }
-  db.users[myId] = nu; D.save();
-}
-ui.sig = signature();
-render();
-setTimeout(checkBroadcast, 800);
+loading(false);
+loadState(true);
 })();

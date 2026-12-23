@@ -263,3 +263,6 @@ header.prof{align-items:flex-start;gap:12px;margin-bottom:14px}
 .rcol{display:flex;flex-direction:column;align-items:flex-end;gap:10px;flex:none}
 .rcol .lvl{padding:7px 12px;font-size:13px}
 .inc .irow.wrap.first{margin-top:0}
+
+/* v2: loading spinner */
+.ld{width:34px;height:34px;border-radius:50%;border:3px solid rgba(127,127,127,.25);border-top-color:var(--acc);animation:rot .9s linear infinite;margin:20px auto 0}

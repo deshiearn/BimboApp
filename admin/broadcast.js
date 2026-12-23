@@ -1,11 +1,11 @@
-/* Telegram broadcast composer for the A2Z admin panel. Talks to the bot server on Render (bot/server.js). */
+/* Telegram broadcast composer for the BimboRich admin panel. Talks to the server on Render (bot/server.js) using the admin session. */
 (function () {
 'use strict';
 var LS = function (k, v) { try { if (v === undefined) return localStorage.getItem(k) || ''; localStorage.setItem(k, v); } catch (e) {} return ''; };
 var SS = function (k, v) { try { if (v === undefined) return sessionStorage.getItem(k) || ''; sessionStorage.setItem(k, v); } catch (e) {} return ''; };
 var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
 var st = {
-  url: LS('a2z_bot_url'), key: SS('a2z_bot_key'), testId: LS('a2z_test_id'),
+  testId: LS('bimbo_test_id'),
   mode: 'message', text: '', photo: '', source: '', copy: true, pin: false, silent: false, protect: false,
   buttons: [], job: null, busy: false, msg: ''
 };
@@ -43,10 +43,7 @@ function jobHtml() {
 }
 function inner() {
   var f = st.mode === 'forward';
-  return '<div class="panel"><h3>Server</h3><div class="g2">' +
-    '<label class="f"><span>Bot server URL (Render)</span><input data-tg-in="url" placeholder="https://a2z-bot.onrender.com" value="' + esc(st.url) + '"></label>' +
-    '<label class="f"><span>Admin key (ADMIN_KEY on Render, kept only for this session)</span><input data-tg-in="key" type="password" value="' + esc(st.key) + '"></label></div>' +
-    '<button class="btn sec sm" style="margin-top:10px" data-tg="stats">Check connection</button> <span class="note" id="tgStats">' + esc(st.msg) + '</span></div>' +
+  return '<div class="panel"><h3>Telegram users</h3><button class="btn sec sm" data-tg="stats">Check connection</button> <span class="note" id="tgStats">' + esc(st.msg) + '</span></div>' +
     '<div class="panel"><h3>Telegram message</h3><div class="seg2"><button data-tg="mode" data-v="message" class="' + (f ? '' : 'on') + '">Text / Photo</button><button data-tg="mode" data-v="forward" class="' + (f ? 'on' : '') + '">Channel post</button></div>' +
     (f ? '<label class="f"><span>Channel post link (the bot must be an admin of the channel)</span><input data-tg-in="source" placeholder="https://t.me/yourchannel/123" value="' + esc(st.source) + '"></label>' +
       '<div class="opts"><label class="chk"><input type="checkbox" data-tg-in="copy" ' + (st.copy ? 'checked' : '') + '>Send as a copy (hide "Forwarded from"; inline buttons work)</label></div>'
@@ -73,9 +70,9 @@ function payload() {
   return p;
 }
 function api(path, method, body) {
-  if (!st.url || !st.key) return Promise.reject(new Error('Enter the bot server URL and admin key first'));
+  if (!window.ADM || !ADM.base() || !ADM.token()) return Promise.reject(new Error('Please sign in again'));
   var ctl = new AbortController(), tm = setTimeout(function () { ctl.abort(); }, 90000); // Render free servers need up to a minute to wake up
-  return fetch(st.url.replace(/\/$/, '') + path, { method: method, signal: ctl.signal, headers: { 'content-type': 'application/json', 'x-admin-key': st.key }, body: body ? JSON.stringify(body) : undefined })
+  return fetch(ADM.base() + path, { method: method, signal: ctl.signal, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + ADM.token() }, body: body ? JSON.stringify(body) : undefined })
     .then(function (r) { return r.json(); }).then(function (j) { clearTimeout(tm); if (!j.ok) throw new Error(j.error || 'Request failed'); return j; })
     .catch(function (e) { clearTimeout(tm); throw new Error(e.name === 'AbortError' ? 'Server did not answer (it may be waking up, try again)' : e.message); });
 }
@@ -92,7 +89,7 @@ document.addEventListener('input', function (e) {
   if (k) {
     var v = t.type === 'checkbox' ? t.checked : t.value;
     st[k] = v;
-    if (k === 'url') LS('a2z_bot_url', v.trim()); if (k === 'key') SS('a2z_bot_key', v); if (k === 'testId') LS('a2z_test_id', v.trim());
+    if (k === 'testId') LS('bimbo_test_id', v.trim());
     var pv = document.getElementById('tgPrev'); if (pv) pv.innerHTML = previewHtml();
     if (k === 'copy') redraw();
     return;
