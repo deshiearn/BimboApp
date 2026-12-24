@@ -8,7 +8,7 @@ const SECRET = process.env.WEBHOOK_SECRET || 'change-me';
 const PUBLIC_URL = process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL; // Render sets RENDER_EXTERNAL_URL
 const PORT = process.env.PORT || 10000;
 const ADMIN_KEY = process.env.ADMIN_KEY || '';
-const SB_URL = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+const SB_URL = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, '');
 const SB_KEY = process.env.SUPABASE_SERVICE_KEY || '';
 if (!TOKEN) { console.error('BOT_TOKEN is missing'); process.exit(1); }
 if (!ADMIN_KEY) console.warn('ADMIN_KEY is not set: the Admin Panel cannot sign in');
