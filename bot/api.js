@@ -93,13 +93,13 @@ module.exports = function create(ctx) {
   const remember = (id, u) => { cache.delete(id); cache.set(id, u); if (cache.size > 3000) cache.delete(cache.keys().next().value); };
   const toRow = (u) => ({
     id: u.id, name: u.name, username: u.username, photo: u.photo, balance: u.balance, pending: u.pending, invites: u.invites, banned: u.banned, created: u.created,
-    data: { lang: u.lang, theme: u.theme, notif: u.notif, joined: u.joined, mining: u.mining, wallet: u.wallet, tasks: u.tasks, seen: u.seen, notes: u.notes, refBy: u.refBy },
+    data: { lang: u.lang, theme: u.theme, notif: u.notif, joined: u.joined, toured: u.toured, mining: u.mining, wallet: u.wallet, tasks: u.tasks, seen: u.seen, notes: u.notes, refBy: u.refBy },
   });
   function fromRow(r) {
     const d = r.data || {};
     return {
       id: r.id, name: r.name, username: r.username, photo: r.photo, balance: Number(r.balance), pending: Number(r.pending), invites: Number(r.invites), banned: !!r.banned, created: Number(r.created),
-      lang: d.lang || null, theme: d.theme || 'system', notif: d.notif !== false, joined: !!d.joined, mining: d.mining || { active: false, start: 0, lastTick: 0 },
+      lang: d.lang || null, theme: d.theme || 'system', notif: d.notif !== false, joined: !!d.joined, toured: !!d.toured, mining: d.mining || { active: false, start: 0, lastTick: 0 },
       wallet: d.wallet || { address: '', network: 'TRC20' }, tasks: d.tasks || {}, seen: d.seen || [], notes: d.notes || [], refBy: d.refBy || null,
     };
   }
@@ -109,7 +109,7 @@ module.exports = function create(ctx) {
     u = fromRow(r); remember(id, u); return u;
   }
   const saveUser = (u) => store.put('app_users', toRow(u));
-  const pub = (u) => ({ id: u.id, name: u.name, photo: u.photo, balance: u.balance, pending: u.pending, invites: u.invites, lang: u.lang, theme: u.theme, notif: u.notif, joined: u.joined, mining: u.mining, wallet: u.wallet, tasks: u.tasks, seen: u.seen, notes: u.notes, banned: u.banned });
+  const pub = (u) => ({ id: u.id, name: u.name, photo: u.photo, balance: u.balance, pending: u.pending, invites: u.invites, lang: u.lang, theme: u.theme, notif: u.notif, joined: u.joined, toured: u.toured, mining: u.mining, wallet: u.wallet, tasks: u.tasks, seen: u.seen, notes: u.notes, banned: u.banned });
 
   // Mining must be restarted daily: if a full `expireHours` passes after a session ended without a restart, the unconverted mining balance is lost.
   function tick(u, c) {
@@ -204,6 +204,7 @@ module.exports = function create(ctx) {
         if (b.lang !== undefined) { if (!LANGS.includes(b.lang)) return bad('bad'); u.lang = b.lang; }
         if (b.theme !== undefined) { if (!THEMES.includes(b.theme)) return bad('bad'); u.theme = b.theme; }
         if (b.notif !== undefined) u.notif = !!b.notif;
+        if (b.toured) u.toured = true;
         await saveUser(u); return { ok: true, me: pub(u) };
       }
       case 'seen': {

@@ -267,3 +267,8 @@ header.prof{align-items:flex-start;gap:12px;margin-bottom:14px}
 /* v2: loading spinner */
 .ld{width:34px;height:34px;border-radius:50%;border:3px solid rgba(127,127,127,.25);border-top-color:var(--acc);animation:rot .9s linear infinite;margin:20px auto 0}
 
+
+/* v2.1: unread count badge, how-to text, tour */
+.cnt{position:absolute;top:-3px;right:-3px;min-width:19px;height:19px;padding:0 5px;border-radius:99px;background:#ff453a;color:#fff;font:700 11px/19px -apple-system,system-ui,sans-serif;font-style:normal;text-align:center;border:2px solid var(--bg);box-sizing:content-box;font-variant-numeric:tabular-nums}
+.hw{font-weight:500!important;font-size:14.5px!important;line-height:1.45;color:var(--tx)}
+.tour .trow .tt b{font-size:15px}.tour .trow .tt small{display:block;color:var(--sub);font-size:13.5px;line-height:1.4;margin-top:2px}

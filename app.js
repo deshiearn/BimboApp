@@ -146,16 +146,27 @@ function viewJoin() {
 
 function viewMain() {
   var u = me();
-  var unread = db.inapp.some(function (b) { return u.seen.indexOf(b.id) < 0; }) || (u.notes || []).some(function (n) { return !n.read; });
-  var c = esc(db.settings.currency);
+    var c = esc(db.settings.currency);
   app.innerHTML = '<div class="shell"><header class="top prof ' + A() + '"><div class="avr">' + av(u, 'lg') + '</div>' +
     '<div class="pcol"><span class="npill">' + esc(u.name) + '</span><div class="bline"><span class="cur">' + ic('gem') + '</span><div><b><span id="bal">' + fmt(u.balance, 6) + '</span> ' + c + '</b><small>' + t('balance') + '</small></div></div></div>' +
     '<div class="rcol"><span class="lvl">' + ic('star', 'sm') + t('level') + ' ' + level(u) + '</span>' +
-    '<button class="ib sm" data-a="bell" aria-label="' + t('msgs') + '">' + ic('bell') + (unread ? '<i class="dot"></i>' : '') + '</button></div></header><main id="view"></main>' +
+    '<button class="ib sm" data-a="bell" aria-label="' + t('msgs') + '">' + ic('bell') + '' + '</button></div></header><main id="view"></main>' +
     '<nav class="tabs">' + ['home', 'tasks', 'invite', 'settings'].map(function (k) {
       return '<button class="tab ' + (ui.tab === k ? 'on' : '') + '" data-a="tab" data-v="' + k + '">' + ic(k) + '<span>' + t(k) + '</span></button>';
     }).join('') + '</nav></div>';
   renderTab();
+  if (!u.toured && !ui.touring && !$('#sheet')) { ui.touring = true; setTimeout(tourSheet, 350); }
+}
+function unreadCount() {
+  var u = me(); if (!u) return 0;
+  return db.inapp.filter(function (b) { return u.seen.indexOf(b.id) < 0; }).length + (u.notes || []).filter(function (n) { return !n.read; }).length;
+}
+function updBell() {
+  var b = $('[data-a=bell]'); if (!b) return;
+  var o = b.querySelector('.cnt'), n = unreadCount();
+  if (!n) { if (o) o.remove(); return; }
+  if (!o) { o = document.createElement('i'); o.className = 'cnt'; b.appendChild(o); }
+  o.textContent = n > 99 ? '99+' : String(n);
 }
 function renderTab() {
   var u = me(), v = $('#view'); if (!v) return;
@@ -163,7 +174,7 @@ function renderTab() {
   var h = ui.tab === 'home' ? viewHome(u) : ui.tab === 'tasks' ? viewTasks(u) : ui.tab === 'invite' ? viewInvite(u) : viewSettings(u);
   v.innerHTML = h; ui.anim = false;
   document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('on', b.dataset.v === ui.tab); });
-  live(true); syncBack();
+  live(true); syncBack(); updBell();
 }
 function off() { return '<div class="card empty rise">' + ic('lock', 'big') + '<br>' + t('off') + '</div>'; }
 
@@ -212,10 +223,17 @@ function viewHome(u) {
     (ad ? '<a class="card ad ' + A() + '" style="--d:.22s" data-a="ad" data-v="' + esc(ad.link) + '"><span class="tag">' + t('ad') + '</span><div style="flex:1"><b>' + esc(ad.title) + '</b><small>' + esc(ad.text) + '</small></div>' + ic('chev', 'go') + '</a>' : '');
 }
 function howSheet() {
-  var rows = [['zap', 'how_1'], ['trend', 'how_2'], ['gift', 'how_3']].map(function (r, i) {
-    return '<div class="trow"><div class="ti">' + ic(r[0]) + '</div><div class="tt"><b>' + (i + 1) + '. ' + t(r[1]) + '</b></div></div>';
+  var S = db.settings, v = { r: trim(S.perMinute) + ' ' + S.currency, h: S.sessionHours, e: S.expireHours, m: trim(S.minConvert) + ' ' + S.currency, i: trim(S.perInvite) + ' ' + S.currency, w: trim(S.minWithdraw) + ' ' + S.currency };
+  var rows = [['zap', 'how_1'], ['clock', 'how_2'], ['trend', 'how_3'], ['target', 'how_4'], ['gift', 'how_5'], ['up', 'how_6'], ['down', 'how_7']].map(function (r, i) {
+    return '<div class="trow"><div class="ti">' + ic(r[0]) + '</div><div class="tt"><b class="hw">' + (i + 1) + '. ' + esc(t(r[1], v)) + '</b></div></div>';
   }).join('');
-  sheet('<h3>' + t('how_t') + '</h3><div class="list">' + rows + '</div><button class="cta" data-a="close">' + t('cont') + '</button>');
+  sheet('<h3>' + t('how_t') + '</h3><div class="list">' + rows + '</div><button class="cta" data-a="close">' + t('cont') + '</button>', 'how');
+}
+function tourSheet() {
+  var rows = [['home', 'home', 'tour_1'], ['tasks', 'tasks', 'tour_2'], ['invite', 'invite', 'tour_3'], ['wallet', 'wallet', 'tour_4'], ['bell', 'msgs', 'tour_5'], ['settings', 'settings', 'tour_6']].map(function (r) {
+    return '<div class="trow"><div class="ti">' + ic(r[0]) + '</div><div class="tt"><b>' + t(r[1]) + '</b><small>' + esc(t(r[2]).replace(/^[^:\uff1a]{1,40}[:\uff1a]\s*/, '')) + '</small></div></div>';
+  }).join('');
+  sheet('<div class="tour"><h3>' + t('tour_t') + '</h3><div class="list">' + rows + '</div><button class="cta" data-a="tourOk">' + t('cont') + '</button></div>', 'tour');
 }
 
 function viewTasks(u) {
@@ -325,7 +343,7 @@ function allMsgs() {
   var u = me(), mine = (u.notes || []).map(function (n) { return { title: n.title, body: n.body, time: n.time }; });
   return db.inapp.slice().concat(mine).sort(function (a, b) { return b.time - a.time; });
 }
-function markRead() { var u = me(); u.seen = db.inapp.map(function (x) { return x.id; }); (u.notes || []).forEach(function (n) { n.read = true; }); quiet('seen', {}); var dt = $('.dot'); if (dt) dt.remove(); }
+function markRead() { var u = me(); u.seen = db.inapp.map(function (x) { return x.id; }); (u.notes || []).forEach(function (n) { n.read = true; }); quiet('seen', {}); updBell(); }
 function msgSheet(list) {
   sheet('<h3>' + t('msgs') + '</h3>' + (list.length ? list.map(function (b) { return '<div class="msg"><b>' + esc(b.title) + '</b><p>' + esc(b.body) + '</p><small>' + new Date(b.time).toLocaleString() + '</small></div>'; }).join('') : '<div class="empty">' + t('none') + '</div>'));
 }
@@ -420,11 +438,11 @@ function loadState(first) {
 }
 
 /* ---------- periodic refresh (admin changes, in-app messages) ---------- */
-function sig() { var u = me(); return JSON.stringify([db.settings, db.channels, db.tasks, db.ads, db.inapp.length, u.banned, u.mining.active]); }
+function sig() { var u = me(); return JSON.stringify([db.settings, db.channels, db.tasks, db.ads, db.inapp.length, u.banned, u.mining.active, unreadCount()]); }
 function checkBroadcast() {
   var u = me(); if (!u || !u.lang || u.banned) return;
   var un = db.inapp.filter(function (b) { return u.seen.indexOf(b.id) < 0; });
-  if (un.length && u.notif && !$('#sheet')) { msgSheet(un.slice().reverse()); u.seen = db.inapp.map(function (b) { return b.id; }); quiet('seen', {}); var d = $('.dot'); if (d) d.remove(); }
+  if (un.length && u.notif && !$('#sheet')) { msgSheet(un.slice().reverse()); u.seen = db.inapp.map(function (b) { return b.id; }); quiet('seen', {}); updBell(); }
 }
 function refresh() {
   if (document.hidden || ui.busy || !me()) return;
@@ -502,6 +520,7 @@ document.addEventListener('click', function (e) {
     case 'deposit': doDeposit(); break;
     case 'bell': msgSheet(allMsgs()); markRead(); break;
     case 'ad': openLink(v); break;
+    case 'tourOk': me().toured = true; quiet('prefs', { toured: true }); closeSheet(); break;
     case 'close': closeSheet(); break;
   }
 });
