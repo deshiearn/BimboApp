@@ -146,7 +146,7 @@ function viewJoin() {
 
 function viewMain() {
   var u = me();
-  var unread = db.inapp.some(function (b) { return u.seen.indexOf(b.id) < 0; });
+  var unread = db.inapp.some(function (b) { return u.seen.indexOf(b.id) < 0; }) || (u.notes || []).some(function (n) { return !n.read; });
   var c = esc(db.settings.currency);
   app.innerHTML = '<div class="shell"><header class="top prof ' + A() + '"><div class="avr">' + av(u, 'lg') + '</div>' +
     '<div class="pcol"><span class="npill">' + esc(u.name) + '</span><div class="bline"><span class="cur">' + ic('gem') + '</span><div><b><span id="bal">' + fmt(u.balance, 6) + '</span> ' + c + '</b><small>' + t('balance') + '</small></div></div></div>' +
@@ -220,7 +220,7 @@ function howSheet() {
 
 function viewTasks(u) {
   if (!db.settings.features.tasks) return off();
-  var c = esc(db.settings.currency), list = db.tasks.filter(function (x) { return x.active; }), nw = now();
+  var c = esc(db.settings.currency), list = db.tasks.filter(function (x) { var st = u.tasks[x.id]; return x.active && !(st && st.state === 'claimed'); }), nw = now();
   var rows = list.map(function (k) {
     var st = u.tasks[k.id], btn;
     if (st && st.state === 'claimed') btn = '<span class="tb done">' + ic('check') + t('done') + '</span>';
@@ -321,6 +321,11 @@ function historySheet() {
     sheet(head + (list ? '<div class="list" style="margin:0">' + list + '</div>' : '<div class="empty">' + t('none') + '</div>'), 'history');
   });
 }
+function allMsgs() {
+  var u = me(), mine = (u.notes || []).map(function (n) { return { title: n.title, body: n.body, time: n.time }; });
+  return db.inapp.slice().concat(mine).sort(function (a, b) { return b.time - a.time; });
+}
+function markRead() { var u = me(); u.seen = db.inapp.map(function (x) { return x.id; }); (u.notes || []).forEach(function (n) { n.read = true; }); quiet('seen', {}); var dt = $('.dot'); if (dt) dt.remove(); }
 function msgSheet(list) {
   sheet('<h3>' + t('msgs') + '</h3>' + (list.length ? list.map(function (b) { return '<div class="msg"><b>' + esc(b.title) + '</b><p>' + esc(b.body) + '</p><small>' + new Date(b.time).toLocaleString() + '</small></div>'; }).join('') : '<div class="empty">' + t('none') + '</div>'));
 }
@@ -474,7 +479,11 @@ document.addEventListener('click', function (e) {
     case 'stop': act('stop', {}, function () { renderTab(); }); break;
     case 'convert': act('convert', {}, function () { confetti(); hap('medium'); toast(t('converted')); renderTab(); }); break;
     case 'task': var k = db.tasks.filter(function (x) { return x.id === v; })[0]; if (!k) break; openLink(k.link); act('task_start', { id: v }, function () { renderTab(); }); break;
-    case 'claim': act('task_claim', { id: v }, function (r) { confetti(); hap('medium'); toast(t('rewarded') + ' +' + trim(r.reward)); renderTab(); }); break;
+    case 'claim':
+      if (ui.adBusy || ui.busy) break;
+      ui.adBusy = true; b.disabled = true; b.innerHTML = '<span class="spin"></span>' + t('loading');
+      showAd(function () { ui.adBusy = false; act('task_claim', { id: v }, function (r) { confetti(); hap('medium'); toast(t('task_done') + ' +' + trim(r.reward) + ' ' + db.settings.currency); renderTab(); }); if (!ui.busy) renderTab(); });
+      break;
     case 'copy': copyText(refLink(), t('copied')); break;
     case 'copyAddr': copyText(db.settings.depositAddress, t('copied')); break;
     case 'share': shareLink(); break;
@@ -491,7 +500,7 @@ document.addEventListener('click', function (e) {
     case 'saveWallet': act('wallet', { address: $('#w_addr').value.trim(), network: $('#w_net').value }, function () { toast(t('saved')); }); break;
     case 'withdraw': doWithdraw(); break;
     case 'deposit': doDeposit(); break;
-    case 'bell': msgSheet(db.inapp.slice().reverse()); me().seen = db.inapp.map(function (x) { return x.id; }); quiet('seen', {}); var dt = $('.dot'); if (dt) dt.remove(); break;
+    case 'bell': msgSheet(allMsgs()); markRead(); break;
     case 'ad': openLink(v); break;
     case 'close': closeSheet(); break;
   }

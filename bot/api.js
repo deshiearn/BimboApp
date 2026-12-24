@@ -93,14 +93,14 @@ module.exports = function create(ctx) {
   const remember = (id, u) => { cache.delete(id); cache.set(id, u); if (cache.size > 3000) cache.delete(cache.keys().next().value); };
   const toRow = (u) => ({
     id: u.id, name: u.name, username: u.username, photo: u.photo, balance: u.balance, pending: u.pending, invites: u.invites, banned: u.banned, created: u.created,
-    data: { lang: u.lang, theme: u.theme, notif: u.notif, joined: u.joined, mining: u.mining, wallet: u.wallet, tasks: u.tasks, seen: u.seen, refBy: u.refBy },
+    data: { lang: u.lang, theme: u.theme, notif: u.notif, joined: u.joined, mining: u.mining, wallet: u.wallet, tasks: u.tasks, seen: u.seen, notes: u.notes, refBy: u.refBy },
   });
   function fromRow(r) {
     const d = r.data || {};
     return {
       id: r.id, name: r.name, username: r.username, photo: r.photo, balance: Number(r.balance), pending: Number(r.pending), invites: Number(r.invites), banned: !!r.banned, created: Number(r.created),
       lang: d.lang || null, theme: d.theme || 'system', notif: d.notif !== false, joined: !!d.joined, mining: d.mining || { active: false, start: 0, lastTick: 0 },
-      wallet: d.wallet || { address: '', network: 'TRC20' }, tasks: d.tasks || {}, seen: d.seen || [], refBy: d.refBy || null,
+      wallet: d.wallet || { address: '', network: 'TRC20' }, tasks: d.tasks || {}, seen: d.seen || [], notes: d.notes || [], refBy: d.refBy || null,
     };
   }
   async function loadUser(id) {
@@ -109,7 +109,7 @@ module.exports = function create(ctx) {
     u = fromRow(r); remember(id, u); return u;
   }
   const saveUser = (u) => store.put('app_users', toRow(u));
-  const pub = (u) => ({ id: u.id, name: u.name, photo: u.photo, balance: u.balance, pending: u.pending, invites: u.invites, lang: u.lang, theme: u.theme, notif: u.notif, joined: u.joined, mining: u.mining, wallet: u.wallet, tasks: u.tasks, seen: u.seen, banned: u.banned });
+  const pub = (u) => ({ id: u.id, name: u.name, photo: u.photo, balance: u.balance, pending: u.pending, invites: u.invites, lang: u.lang, theme: u.theme, notif: u.notif, joined: u.joined, mining: u.mining, wallet: u.wallet, tasks: u.tasks, seen: u.seen, notes: u.notes, banned: u.banned });
 
   // Mining must be restarted daily: if a full `expireHours` passes after a session ended without a restart, the unconverted mining balance is lost.
   function tick(u, c) {
@@ -147,7 +147,7 @@ module.exports = function create(ctx) {
       return u;
     }
     u = { id, name, username: str(f.username, 40), photo: str(f.photo_url, 300), balance: 0, pending: 0, invites: 0, banned: false, created: Date.now(), lang: null, theme: 'system', notif: true, joined: false,
-      mining: { active: false, start: 0, lastTick: 0 }, wallet: { address: '', network: 'TRC20' }, tasks: {}, seen: [], refBy: null };
+      mining: { active: false, start: 0, lastTick: 0 }, wallet: { address: '', network: 'TRC20' }, tasks: {}, seen: [], notes: [], refBy: null };
     const refId = String(ref || au.start || '').replace(/^ref_/, '').replace(/[^\w-]/g, '').slice(0, 40);
     if (/^tg\d+$/.test(refId) && refId !== id) {
       const ru = await loadUser(refId);
@@ -165,6 +165,18 @@ module.exports = function create(ctx) {
     if (!r || Date.now() - r.t > 60000) { r = { t: Date.now(), n: 1 + await store.count('app_users', { eq: { banned: false }, gt: { invites: u.invites } }) }; ranks.set(u.id, r); if (ranks.size > 5000) ranks.clear(); }
     return { top: lb.top.map((x) => ({ id: x.id, name: x.name, photo: x.photo, invites: Number(x.invites) })), rank: r.n };
   }
+  const NOTE = {
+    en: ['Task completed', 'Reward +{r} {c} added: {n}'], hi: ['टास्क पूरा हुआ', 'इनाम +{r} {c} जुड़ गया: {n}'], ur: ['ٹاسک مکمل', 'انعام +{r} {c} شامل ہو گیا: {n}'],
+    bn: ['টাস্ক সম্পন্ন', 'রিওয়ার্ড +{r} {c} যোগ হয়েছে: {n}'], ru: ['Задание выполнено', 'Награда +{r} {c} начислена: {n}'], zh: ['任务完成', '奖励 +{r} {c} 已到账：{n}'],
+    ja: ['タスク完了', '報酬 +{r} {c} が追加されました：{n}'], ne: ['टास्क पूरा भयो', 'इनाम +{r} {c} थपियो: {n}'],
+  };
+  // In-app notification (bell) + Telegram bot message. The Telegram part never blocks or fails the request.
+  function notifyTask(u, t, S) {
+    const [title, body] = (NOTE[u.lang] || NOTE.en).map((x) => x.replace('{r}', trim(t.reward)).replace('{c}', S.currency).replace('{n}', t.title));
+    u.notes = [{ id: uid(), title, body, time: Date.now(), read: false }].concat(u.notes || []).slice(0, 20);
+    if (u.notif) { const chat = Number(String(u.id).replace(/^tg/, '')); if (chat) Promise.resolve(tg('sendMessage', { chat_id: chat, text: '\u2705 ' + title + '\n' + body })).catch(() => {}); }
+  }
+
   async function stateFor(u, c) {
     if (tick(u, c)) await saveUser(u);
     return {
@@ -196,7 +208,9 @@ module.exports = function create(ctx) {
       }
       case 'seen': {
         const ids = c.inapp.map((x) => x.id);
-        if (ids.length !== u.seen.length || ids.some((x) => !u.seen.includes(x))) { u.seen = ids; await saveUser(u); }
+        let ch = false; if (ids.length !== u.seen.length || ids.some((x) => !u.seen.includes(x))) { u.seen = ids; ch = true; }
+        (u.notes || []).forEach((n) => { if (!n.read) { n.read = true; ch = true; } });
+        if (ch) await saveUser(u);
         return { ok: true, me: pub(u) };
       }
       case 'join': {
@@ -226,7 +240,7 @@ module.exports = function create(ctx) {
         const t = c.tasks.find((x) => x.id === b.id && x.active), st = t && u.tasks[t.id];
         if (!t || !st || st.state !== 'started') return bad('bad');
         if (Date.now() - st.at < 6000) return bad('wait', { me: pub(u), now: Date.now() });
-        u.balance = r8(u.balance + t.reward); u.tasks[t.id] = { state: 'claimed', at: Date.now() }; await saveUser(u);
+        u.balance = r8(u.balance + t.reward); u.tasks[t.id] = { state: 'claimed', at: Date.now() }; notifyTask(u, t, S); await saveUser(u);
         return { ok: true, reward: t.reward, me: pub(u) };
       }
       case 'wallet': {
