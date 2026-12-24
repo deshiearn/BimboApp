@@ -69,6 +69,11 @@ alter table public.payouts    enable row level security;
 alter table public.deposits   enable row level security;
 alter table public.funds      enable row level security;
 
+-- 5b) Let the server's service_role use the tables (needed on newer Supabase projects)
+grant usage on schema public to service_role;
+grant all on public.bot_users, public.app_config, public.app_users, public.payouts, public.deposits, public.funds to service_role;
+alter default privileges in schema public grant all on tables to service_role;
+
 -- 6) One-call dashboard numbers (keeps the admin dashboard to a single request)
 create or replace function public.admin_stats() returns json language sql stable as $$
   select json_build_object(
