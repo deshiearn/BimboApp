@@ -266,3 +266,4 @@ header.prof{align-items:flex-start;gap:12px;margin-bottom:14px}
 
 /* v2: loading spinner */
 .ld{width:34px;height:34px;border-radius:50%;border:3px solid rgba(127,127,127,.25);border-top-color:var(--acc);animation:rot .9s linear infinite;margin:20px auto 0}
+

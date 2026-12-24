@@ -19,3 +19,4 @@ ne: { level: 'स्तर', income: 'आम्दानी', claim_profit: 'न
 
 return { LANGS: LANGS, T: T };
 })();
+

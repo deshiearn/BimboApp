@@ -366,7 +366,7 @@ function incTick() { var A_ = $('#incA'); if (!A_) return; var u = me(); if (!u)
 setInterval(incTick, 100);
 
 /* ---------- server calls ---------- */
-var ERR = { min_c: 'min_c', off: 'off', set_addr: 'set_addr', min_w: 'min_w', insuff: 'insuff', min_dep: 'min_dep', need_txid: 'need_txid', maint: 'maint', banned: 'banned', join_fail: 'join_fail', dup_tx: 'dup_tx', too_many: 'too_many', wait: 'err_wait', net: 'err_net' };
+var ERR = { min_c: 'min_c', off: 'off', set_addr: 'set_addr', min_w: 'min_w', insuff: 'insuff', min_dep: 'min_dep', need_txid: 'need_txid', maint: 'maint', banned: 'banned', join_fail: 'join_fail', dup_tx: 'dup_tx', too_many: 'too_many', wait: 'err_wait', net: 'err_net', db: 'err_server' };
 function apply(r) {
   if (r.now) ui.skew = r.now - Date.now();
   if (r.me) db.me = r.me;
@@ -501,3 +501,4 @@ if (tg) {
 loading(false);
 loadState(true);
 })();
+

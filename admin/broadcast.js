@@ -119,3 +119,4 @@ document.addEventListener('click', function (e) {
 });
 window.TGB = { html: function () { return '<div class="tgb" id="tgb">' + inner() + '</div>'; } };
 })();
+

@@ -19,16 +19,12 @@ function safeEq(a, b) { const x = Buffer.from(String(a)), y = Buffer.from(String
 const DEF = {
   settings: {
     appName: 'BimboRich', currency: 'USDT', perMinute: 0.00001, perInvite: 0.05, sessionHours: 24, minConvert: 0.0005, minWithdraw: 1,
-    botLink: 'https://t.me/BimboRichBot', depositAddress: '', depositNetwork: 'TRC20', forceJoin: true, maintenance: false,
+    botLink: 'https://t.me/BimboRichBot', depositAddress: '', depositNetwork: 'TRC20', forceJoin: false, maintenance: false,
     features: { mining: true, game: true, tasks: true, invite: true },
   },
-  channels: [{ id: 'c1', name: 'BimboRich Channel', link: 'https://t.me/telegram', chat: '@telegram' }],
-  tasks: [
-    { id: 't1', title: 'Follow us on X', reward: 0.01, link: 'https://x.com', active: true },
-    { id: 't2', title: 'Subscribe on YouTube', reward: 0.02, link: 'https://youtube.com', active: true },
-    { id: 't3', title: 'Join partner channel', reward: 0.015, link: 'https://t.me/telegram', active: true },
-  ],
-  ads: [{ id: 'a1', title: 'Your ad here', text: 'Promote your project to thousands of miners', link: 'https://t.me/telegram', active: true }],
+  channels: [],
+  tasks: [],
+  ads: [],
   inapp: [],
 };
 
@@ -367,6 +363,7 @@ module.exports = function create(ctx) {
 
   async function handle(req, res, path, body) {
     try {
+      if (store.kind !== 'supabase' && !process.env.ALLOW_MEMORY) return send(res, 503, bad('db'));
       let b = {}; if (req.method === 'POST' && body) { try { b = JSON.parse(body) || {}; } catch (e) { return send(res, 400, bad('bad')); } }
       if (path.startsWith('/api/')) return await userApi(req, res, path.slice(5), b);
       return await adminApi(req, res, path, new URL(req.url, 'http://x').searchParams, b);
