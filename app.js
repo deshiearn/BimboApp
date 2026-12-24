@@ -2,7 +2,7 @@
 'use strict';
 var $ = function (s, r) { return (r || document).querySelector(s); };
 var API = window.API, app = $('#app'), tg = window.Telegram && window.Telegram.WebApp;
-var db = { settings: { appName: 'BimboRich', currency: 'USDT', perMinute: 0.00001, perInvite: 0.05, sessionHours: 24, minConvert: 0.0005, minWithdraw: 1, botLink: 'https://t.me/BimboRichBot', depositAddress: '', depositNetwork: 'TRC20', forceJoin: false, maintenance: false, features: { mining: true, game: true, tasks: true, invite: true } }, channels: [], tasks: [], ads: [], inapp: [], lb: { top: [], rank: 0 }, me: null };
+var db = { settings: { appName: 'BimboRich', currency: 'USDT', perMinute: 0.00001, perInvite: 0.05, sessionHours: 24, minConvert: 0.0005, minWithdraw: 1, expireHours: 24, monetagZone: '', botLink: 'https://t.me/BimboRichBot', depositAddress: '', depositNetwork: 'TRC20', forceJoin: false, maintenance: false, features: { mining: true, game: true, tasks: true, invite: true } }, channels: [], tasks: [], ads: [], inapp: [], lb: { top: [], rank: 0 }, me: null };
 var ui = { tab: 'home', pick: null, opened: {}, anim: true, wtab: 'add', wnet: 'TRC20', sheet: null, pushed: false, skew: 0, busy: false, lastActive: false, hidAt: 0 };
 var r8 = function (x) { return +(+x).toFixed(8); };
 var fmt = function (n, d) { return Number(n || 0).toFixed(d === undefined ? 6 : d); };
@@ -98,6 +98,7 @@ function eff(u) {
     if (mins > 0) { p = r8(p + mins * s.perMinute); last += mins * 60000; }
     if (now() >= end) act = false;
   }
+  if (!act && m.start && s.expireHours > 0 && p > 0 && now() > m.start + (s.sessionHours + s.expireHours) * 3600e3) p = 0;
   return { pending: p, active: act, lastTick: last };
 }
 function hms(ms) {
@@ -182,9 +183,17 @@ function incomeCard(u) {
     '<div class="incnum"><span id="incA">' + p[0] + '</span><span class="dim" id="incB">' + p[1] + '</span></div>' +
     '<div class="irow gap"><button class="lime" data-a="convert">' + ic('trend') + t('claim_profit') + '</button><button class="dark" data-a="how">' + ic('help') + t('how_earn') + '</button></div>' +
     '<p class="ihint">' + t('hint_inc', { r: trim(pm) + ' ' + s.currency }) + '</p>' +
-    '<div class="prog"><div class="bar"><i id="bar"></i></div><div class="pl"><span id="elp">' + (on ? '' : t('ready')) + '</span><span id="left">' + s.sessionHours + 'h</span></div></div>' +
+    '<div class="prog"><div class="bar"><i id="bar"></i></div><div class="pl"><span id="elp">' + (on ? '' : idleNote(u)) + '</span><span id="left">' + s.sessionHours + 'h</span></div></div>' +
     (on ? '<button class="mbtn stop" data-a="stop">' + ic('stop') + t('stop') + '</button>' : '<button class="mbtn" data-a="mine">' + ic('zap') + t('start') + '</button>') +
     '</section>';
+}
+function idleNote(u) {
+  var s = db.settings, m = u.mining, e = eff(u);
+  if (!e.active && m.start && s.expireHours > 0 && e.pending > 0) {
+    var left = m.start + (s.sessionHours + s.expireHours) * 3600e3 - now();
+    if (left > 0) return t('warn_exp', { t: hms(left) });
+  }
+  return t('ready');
 }
 function bars(on) { return '<div class="bars ' + (on ? 'on' : '') + '">' + [38, 55, 44, 70, 52, 86, 64].map(function (h, i) { return '<i style="height:' + h + '%;--i:' + i + '"></i>'; }).join('') + '</div>'; }
 function twoCards(u) {
@@ -353,7 +362,7 @@ function live(noRender) {
       var el = Math.min(total, now() - m.start);
       bar.style.width = (el / total * 100).toFixed(2) + '%';
       elp.textContent = hms(el) + ' ' + t('elapsed'); left.textContent = hms(total - el) + ' ' + t('left');
-    } else { bar.style.width = '0%'; left.textContent = db.settings.sessionHours + 'h'; }
+    } else { bar.style.width = '0%'; left.textContent = db.settings.sessionHours + 'h'; elp.textContent = idleNote(u); }
   }
   incTick();
   if (ui.tab === 'tasks') {
@@ -424,6 +433,27 @@ function refresh() {
 setInterval(refresh, 60000);
 document.addEventListener('visibilitychange', function () { if (document.hidden) ui.hidAt = Date.now(); else if (Date.now() - ui.hidAt > 30000) refresh(); });
 
+/* ---------- Monetag rewarded ad (zone id comes from the admin panel) ---------- */
+var adState = {};
+function showAd(done) {
+  var z = String(db.settings.monetagZone || '').replace(/\D/g, '');
+  if (!z) return done();
+  var fn = 'show_' + z, finished = false;
+  function fin() { if (finished) return; finished = true; done(); }
+  function run() {
+    try { var p = window[fn](); if (p && p.then) p.then(fin, fin); else fin(); } catch (e) { fin(); }
+  }
+  if (typeof window[fn] === 'function') return run();
+  if (adState[z]) return fin();
+  adState[z] = 1;
+  var sc = document.createElement('script');
+  sc.src = 'https://libtl.com/sdk.js'; sc.dataset.zone = z; sc.dataset.sdk = fn;
+  sc.onload = function () { setTimeout(function () { if (typeof window[fn] === 'function') run(); else fin(); }, 200); };
+  sc.onerror = fin;
+  document.head.appendChild(sc);
+  setTimeout(fin, 20000); // never block the user if the ad network is slow or blocked
+}
+
 /* ---------- actions ---------- */
 document.addEventListener('click', function (e) {
   var b = e.target.closest('[data-a]'); if (!b || b.disabled) return;
@@ -435,7 +465,12 @@ document.addEventListener('click', function (e) {
     case 'ch': var ch = db.channels.filter(function (c) { return c.id === v; })[0]; if (ch) openLink(ch.link); ui.opened[v] = true; viewJoin(); break;
     case 'joinOk': act('join', {}, function () { ui.anim = true; render(); }); break;
     case 'tab': ui.tab = v; ui.anim = true; renderTab(); break;
-    case 'mine': if (!db.settings.features.mining) return toast(t('off')); act('mine', {}, function () { ui.anim = false; renderTab(); }); break;
+    case 'mine':
+      if (!db.settings.features.mining) return toast(t('off'));
+      if (ui.adBusy || ui.busy) break;
+      ui.adBusy = true; b.disabled = true; b.innerHTML = '<span class="spin"></span>' + t('loading');
+      showAd(function () { ui.adBusy = false; act('mine', {}, function () { ui.anim = false; renderTab(); }); if (!ui.busy) renderTab(); });
+      break;
     case 'stop': act('stop', {}, function () { renderTab(); }); break;
     case 'convert': act('convert', {}, function () { confetti(); hap('medium'); toast(t('converted')); renderTab(); }); break;
     case 'task': var k = db.tasks.filter(function (x) { return x.id === v; })[0]; if (!k) break; openLink(k.link); act('task_start', { id: v }, function () { renderTab(); }); break;

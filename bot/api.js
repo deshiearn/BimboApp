@@ -18,7 +18,7 @@ function safeEq(a, b) { const x = Buffer.from(String(a)), y = Buffer.from(String
 
 const DEF = {
   settings: {
-    appName: 'BimboRich', currency: 'USDT', perMinute: 0.00001, perInvite: 0.05, sessionHours: 24, minConvert: 0.0005, minWithdraw: 1,
+    appName: 'BimboRich', currency: 'USDT', perMinute: 0.00001, perInvite: 0.05, sessionHours: 24, minConvert: 0.0005, minWithdraw: 1, expireHours: 24, monetagZone: '',
     botLink: 'https://t.me/BimboRichBot', depositAddress: '', depositNetwork: 'TRC20', forceJoin: false, maintenance: false,
     features: { mining: true, game: true, tasks: true, invite: true },
   },
@@ -73,7 +73,8 @@ module.exports = function create(ctx) {
       const f = v || {}, s = Object.assign({}, cur, { features: Object.assign({}, cur.features) });
       [['appName', 40], ['currency', 10], ['depositAddress', 120], ['depositNetwork', 16]].forEach(([k, n]) => { if (k in f) s[k] = str(f[k], n); });
       if (!s.appName) s.appName = cur.appName || 'BimboRich'; if (!s.currency) s.currency = cur.currency || 'USDT';
-      [['perMinute', 0, 1000], ['perInvite', 0, 1e6], ['sessionHours', 0.1, 720], ['minConvert', 0, 1e6], ['minWithdraw', 0, 1e9]].forEach(([k, a, b]) => { if (k in f) s[k] = num(f[k], a, b, cur[k]); });
+      [['perMinute', 0, 1000], ['perInvite', 0, 1e6], ['sessionHours', 0.1, 720], ['minConvert', 0, 1e6], ['minWithdraw', 0, 1e9], ['expireHours', 0, 720]].forEach(([k, a, b]) => { if (k in f) s[k] = num(f[k], a, b, cur[k]); });
+      if (f.monetagZone !== undefined) s.monetagZone = String(f.monetagZone).replace(/\D/g, '').slice(0, 12);
       if (f.botLink !== undefined && tme(str(f.botLink, 200))) s.botLink = str(f.botLink, 200).split('?')[0];
       ['forceJoin', 'maintenance'].forEach((k) => { if (k in f) s[k] = !!f[k]; });
       Object.keys(DEF.settings.features).forEach((k) => { if (f.features && k in f.features) s.features[k] = !!f.features[k]; });
@@ -110,12 +111,17 @@ module.exports = function create(ctx) {
   const saveUser = (u) => store.put('app_users', toRow(u));
   const pub = (u) => ({ id: u.id, name: u.name, photo: u.photo, balance: u.balance, pending: u.pending, invites: u.invites, lang: u.lang, theme: u.theme, notif: u.notif, joined: u.joined, mining: u.mining, wallet: u.wallet, tasks: u.tasks, seen: u.seen, banned: u.banned });
 
+  // Mining must be restarted daily: if a full `expireHours` passes after a session ended without a restart, the unconverted mining balance is lost.
   function tick(u, c) {
-    const m = u.mining; if (!m.active) return;
-    const s = c.settings, end = m.start + s.sessionHours * 3600e3, now = Math.min(Date.now(), end);
-    const mins = Math.floor((now - m.lastTick) / 60000);
-    if (mins > 0) { u.pending = r8(u.pending + mins * s.perMinute); m.lastTick += mins * 60000; }
-    if (Date.now() >= end) m.active = false;
+    const m = u.mining, s = c.settings;
+    if (m.active) {
+      const end = m.start + s.sessionHours * 3600e3, now = Math.min(Date.now(), end);
+      const mins = Math.floor((now - m.lastTick) / 60000);
+      if (mins > 0) { u.pending = r8(u.pending + mins * s.perMinute); m.lastTick += mins * 60000; }
+      if (Date.now() >= end) m.active = false;
+    }
+    if (!m.active && m.start && s.expireHours > 0 && u.pending > 0 && Date.now() > m.start + (s.sessionHours + s.expireHours) * 3600e3) { u.pending = 0; return true; }
+    return false;
   }
 
   // Telegram Mini App initData check (https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app)
@@ -160,6 +166,7 @@ module.exports = function create(ctx) {
     return { top: lb.top.map((x) => ({ id: x.id, name: x.name, photo: x.photo, invites: Number(x.invites) })), rank: r.n };
   }
   async function stateFor(u, c) {
+    if (tick(u, c)) await saveUser(u);
     return {
       ok: true, now: Date.now(), me: pub(u), lb: await board(u),
       cfg: { settings: c.settings, channels: c.channels.map((x) => ({ id: x.id, name: x.name, link: x.link })), tasks: c.tasks.filter((t) => t.active), ads: c.ads.filter((a) => a.active).slice(0, 1), inapp: c.inapp.slice(-20) },

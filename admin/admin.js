@@ -201,7 +201,7 @@ function vSettings() {
     field('App name', 'appName', s.appName) + field('App currency', 'currency', s.currency) +
     field('Reward per minute (mining)', 'perMinute', s.perMinute, 'number', 'any') + field('Reward per invite', 'perInvite', s.perInvite, 'number', 'any') +
     field('Mining session (hours)', 'sessionHours', s.sessionHours, 'number', 'any') + field('Min. amount to convert', 'minConvert', s.minConvert, 'number', 'any') +
-    field('Min. withdrawal', 'minWithdraw', s.minWithdraw, 'number', 'any') + field('Bot link (https://t.me/BimboRichBot)', 'botLink', s.botLink) + field('Deposit address (shown in Add Fund)', 'depositAddress', s.depositAddress) + field('Deposit network label', 'depositNetwork', s.depositNetwork) +
+    field('Min. withdrawal', 'minWithdraw', s.minWithdraw, 'number', 'any') + field('Lose mining balance if not restarted within (hours after session ends, 0 = never)', 'expireHours', s.expireHours, 'number', 'any') + field('Monetag Zone ID (ad before Start Earning; empty = no ad)', 'monetagZone', s.monetagZone) + field('Bot link (https://t.me/BimboRichBot)', 'botLink', s.botLink) + field('Deposit address (shown in Add Fund)', 'depositAddress', s.depositAddress) + field('Deposit network label', 'depositNetwork', s.depositNetwork) +
     '</div><button class="btn" style="margin-top:14px" data-a="saveSet">Save settings</button></div>' +
     '<div class="warn">The admin password is the ADMIN_KEY variable on Render. To change it, edit it there and redeploy.</div>';
 }
