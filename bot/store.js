@@ -1,6 +1,6 @@
 // Storage layer: Supabase REST (when SUPABASE_URL + SUPABASE_SERVICE_KEY are set) or memory (lost on restart).
 'use strict';
-const PK = { app_config: 'key', app_users: 'id', payouts: 'id', deposits: 'id', funds: 'id', bot_users: 'chat_id' };
+const PK = { app_config: 'key', app_users: 'id', payouts: 'id', deposits: 'id', funds: 'id', user_tasks: 'id', bot_users: 'chat_id' };
 
 function memStore() {
   const T = {}; const tb = (n) => T[n] || (T[n] = new Map());

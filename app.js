@@ -248,9 +248,41 @@ function viewTasks(u) {
     } else btn = '<button class="tb" data-a="task" data-v="' + k.id + '">' + t('go') + '</button>';
     return '<div class="trow"><div class="ti">' + ic('target') + '</div><div class="tt"><b>' + esc(k.title) + '</b><small>+' + trim(k.reward) + ' ' + c + '</small></div>' + btn + '</div>';
   }).join('');
-  return '<h2 class="lt ' + A() + '">' + t('tasks') + '</h2><p class="sub ' + A() + '">' + t('tasks_s') + '</p><div class="list ' + A() + '" style="--d:.06s">' + (rows || '<div class="empty">' + t('none') + '</div>') + '</div>';
+  return '<div class="th ' + A() + '"><h2 class="lt">' + t('tasks') + '</h2><button class="tb" data-a="ctOpen">' + ic('star', 'sm') + t('create_task') + '</button></div><p class="sub ' + A() + '">' + t('tasks_s') + '</p><div class="list ' + A() + '" style="--d:.06s">' + (rows || '<div class="empty">' + t('none') + '</div>') + '</div>';
 }
 
+function ctaskSheet() {
+  var u = me(), S = db.settings, c = esc(S.currency), need = trim(S.taskMinBalance) + ' ' + S.currency;
+  var enough = u.balance >= S.taskMinBalance;
+  sheet('<h3>' + t('create_task') + '</h3>' +
+    '<p class="note">' + ic('info', 'sm') + (enough ? t('ct_note') : t('ct_need', { m: need })) + '</p>' +
+    '<div class="msg wbal"><small>' + t('balance') + '</small><b>' + fmt(u.balance, 6) + ' ' + c + '</b></div>' +
+    '<label class="fld"><span>' + t('ct_title') + '</span><input id="c_title" maxlength="60" autocomplete="off"></label>' +
+    '<label class="fld"><span>' + t('ct_link') + '</span><input id="c_link" inputmode="url" autocomplete="off" placeholder="https://t.me/..."></label>' +
+    '<label class="fld"><span>' + t('ct_reward') + ' (' + c + ', min ' + trim(S.taskMinReward) + ')</span><input id="c_rew" type="number" inputmode="decimal" step="any" value="' + trim(Math.max(S.taskMinReward, 0.01)) + '"></label>' +
+    '<label class="fld"><span>' + t('ct_budget_l') + ' (' + c + ', min ' + trim(S.taskMinBalance) + ')</span><input id="c_bud" type="number" inputmode="decimal" step="any" value="' + trim(S.taskMinBalance) + '"></label>' +
+    '<p class="note" id="c_hint"></p>' +
+    '<button class="cta" data-a="ctSubmit" ' + (enough ? '' : 'disabled') + '>' + t('ct_submit') + '</button>' +
+    '<h4 class="sec">' + t('my_tasks') + '</h4><div id="myT"><div class="ld"></div></div>', 'ctask');
+  ctHint(); loadMyTasks();
+}
+function ctHint() {
+  var h = $('#c_hint'); if (!h) return;
+  var r = parseFloat($('#c_rew').value), b = parseFloat($('#c_bud').value), n = r > 0 ? Math.floor(b / r + 1e-9) : 0;
+  h.textContent = n > 0 ? t('ct_hint', { b: trim(b) + ' ' + db.settings.currency, n: n }) : '';
+}
+function loadMyTasks() {
+  API.call('utask_mine', {}, { timeout: 30000 }).then(function (r) {
+    var el = $('#myT'); if (!el) return;
+    var stl = { pending: 'st_review', active: 'st_active', done: 'st_done', cancelled: 'st_cancelled', rejected: 'st_rejected' };
+    var c = esc(db.settings.currency);
+    el.innerHTML = r.ok && r.rows.length ? '<div class="list" style="margin:0">' + r.rows.map(function (x) {
+      var open = x.status === 'pending' || x.status === 'active';
+      return '<div class="trow"><div class="tt"><b>' + esc(x.title) + '</b><small style="color:var(--sub)">' + x.done + '/' + x.slots + ' · ' + trim(x.reward) + ' ' + c + ' · ' + t(stl[x.status] || 'st_review') + '</small></div>' +
+        (open ? '<button class="tb wait" data-a="ctCancel" data-v="' + esc(x.id) + '">' + t('ct_cancel') + '</button>' : '') + '</div>';
+    }).join('') + '</div>' : '<div class="empty">' + t('none') + '</div>';
+  });
+}
 function viewInvite(u) {
   if (!db.settings.features.invite) return off();
   var s = db.settings, c = esc(s.currency), link = refUrl(u.id);
@@ -398,7 +430,7 @@ function incTick() { var A_ = $('#incA'); if (!A_) return; var u = me(); if (!u)
 setInterval(incTick, 100);
 
 /* ---------- server calls ---------- */
-var ERR = { min_c: 'min_c', off: 'off', set_addr: 'set_addr', min_w: 'min_w', insuff: 'insuff', min_dep: 'min_dep', need_txid: 'need_txid', maint: 'maint', banned: 'banned', join_fail: 'join_fail', dup_tx: 'dup_tx', too_many: 'too_many', wait: 'err_wait', net: 'err_net', db: 'err_server' };
+var ERR = { min_c: 'min_c', off: 'off', set_addr: 'set_addr', min_w: 'min_w', insuff: 'insuff', min_dep: 'min_dep', need_txid: 'need_txid', maint: 'maint', banned: 'banned', join_fail: 'join_fail', dup_tx: 'dup_tx', too_many: 'too_many', wait: 'err_wait', net: 'err_net', db: 'err_server', low_bal: 'low_bal', ct_bad: 'ct_bad', ct_budget: 'ct_budget', ct_limit: 'ct_limit', gone: 'task_gone' };
 function apply(r) {
   if (r.now) ui.skew = r.now - Date.now();
   if (r.me) db.me = r.me;
@@ -454,6 +486,7 @@ function refresh() {
   });
 }
 setInterval(refresh, 60000);
+document.addEventListener('input', function (e) { if (e.target.id === 'c_rew' || e.target.id === 'c_bud') ctHint(); });
 document.addEventListener('visibilitychange', function () { if (document.hidden) ui.hidAt = Date.now(); else if (Date.now() - ui.hidAt > 30000) refresh(); });
 
 /* ---------- Monetag rewarded ad (zone id comes from the admin panel) ---------- */
@@ -520,6 +553,11 @@ document.addEventListener('click', function (e) {
     case 'deposit': doDeposit(); break;
     case 'bell': msgSheet(allMsgs()); markRead(); break;
     case 'ad': openLink(v); break;
+    case 'ctOpen': ctaskSheet(); break;
+    case 'ctSubmit':
+      act('utask_create', { title: $('#c_title').value, link: $('#c_link').value.trim(), reward: parseFloat($('#c_rew').value), budget: parseFloat($('#c_bud').value) }, function (r) { toast(t(r.review ? 'ct_sent' : 'ct_live')); ctaskSheet(); renderTab(); });
+      break;
+    case 'ctCancel': if (confirm(t('ct_cancel') + '?')) act('utask_cancel', { id: v }, function () { toast(t('st_cancelled')); ctaskSheet(); renderTab(); }); break;
     case 'tourOk': me().toured = true; quiet('prefs', { toured: true }); closeSheet(); break;
     case 'close': closeSheet(); break;
   }

@@ -9,6 +9,8 @@ var token = SS('bimbo_admin_token');
 window.ADM = { base: function () { return base; }, token: function () { return token; } };
 var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
 var ICO = {
+  menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
+  close: '<path d="M18 6L6 18M6 6l12 12"/>',
   dash: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>',
   control: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
   mega: '<path d="M3 11l18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>',
@@ -78,11 +80,13 @@ async function doLogin() {
 var NAV = [['dash', 'dash', 'Dashboard'], ['control', 'control', 'Control'], ['broadcast', 'mega', 'Broadcast'], ['ads', 'tv', 'Ads'], ['users', 'users', 'Users'], ['payouts', 'cash', 'Payouts'], ['tasks', 'tasks', 'Tasks'], ['settings', 'cog', 'Settings']];
 function navBtn(n, cls) { return '<button class="' + cls + ' ' + (view === n[0] ? 'on' : '') + '" data-a="nav" data-v="' + n[0] + '">' + ic(n[1]) + '<span>' + n[2] + '</span>' + (n[0] === 'payouts' && badge ? '<i class="n">' + badge + '</i>' : '') + '</button>'; }
 function shell() {
-  root.innerHTML = '<div class="layout"><aside><div class="brand"><i>' + ic('gem') + '</i>BimboRich Admin</div>' + NAV.map(function (n) { return navBtn(n, 'nav'); }).join('') +
+  var items = NAV.map(function (n) { return navBtn(n, 'nav'); }).join('');
+  root.innerHTML = '<div class="layout"><aside><div class="brand"><i>' + ic('gem') + '</i>BimboRich Admin</div>' + items +
     '<div class="sp"></div><button class="nav" data-a="logout">' + ic('out') + '<span>Sign out</span></button></aside>' +
-    '<header class="topbar"><div class="brand"><i>' + ic('gem') + '</i>BimboRich Admin</div><button class="ib" data-a="logout" aria-label="Sign out">' + ic('out') + '</button></header>' +
-    '<main id="main"><p class="hint">Loading...</p></main>' +
-    '<nav class="bottombar">' + NAV.map(function (n) { return navBtn(n, 'bn'); }).join('') + '</nav></div>';
+    '<header class="topbar"><button class="ib" data-a="menu" aria-label="Menu">' + ic('menu') + '</button><div class="brand"><i>' + ic('gem') + '</i>BimboRich Admin</div><button class="ib" data-a="logout" aria-label="Sign out">' + ic('out') + '</button></header>' +
+    '<div class="drawer" id="drawer"><div class="dback" data-a="menuClose"></div><nav class="dpanel"><div class="dhead"><div class="brand"><i>' + ic('gem') + '</i>BimboRich Admin</div><button class="ib" data-a="menuClose" aria-label="Close">' + ic('close') + '</button></div>' + items +
+    '<div class="sp"></div><button class="nav" data-a="logout">' + ic('out') + '<span>Sign out</span></button></nav></div>' +
+    '<main id="main"><p class="hint">Loading...</p></main></div>';
 }
 function setBadge(n) {
   if (n === badge) return; badge = n;
@@ -187,12 +191,25 @@ async function vPayouts() {
     '<div class="panel"><h3>Recent fund log</h3>' + (funds || '<p class="hint">Nothing yet</p>') + '</div>';
 }
 
+async function loadUT() {
+  var j = await api('/admin/utasks?status=open'), el = document.getElementById('utasks'); if (!el) return;
+  if (!j.ok) return fail(j);
+  var cur = esc(cfg.settings.currency);
+  el.innerHTML = j.rows.length ? j.rows.map(function (r) {
+    var left = (Number(r.remaining) * Number(r.reward)).toFixed(4);
+    return '<div class="rowf" style="align-items:center"><div><b>' + esc(r.title) + '</b><div class="hint">' + esc(r.owner_name) + ' (' + esc(r.owner) + ') &middot; ' + esc(r.status) + ' &middot; ' + r.done + '/' + r.slots + ' done &middot; ' + r.reward + ' ' + cur + ' each &middot; ' + left + ' ' + cur + ' left</div><a href="' + esc(r.link) + '" target="_blank" rel="noopener noreferrer" class="hint">' + esc(r.link) + '</a></div>' +
+      (r.status === 'pending' ? '<button class="btn sm" data-a="utOp" data-v="approve" data-id="' + esc(r.id) + '">Approve</button>' : '<span></span>') +
+      '<button class="btn sm bad" data-a="utOp" data-v="reject" data-id="' + esc(r.id) + '">' + (r.status === 'pending' ? 'Reject' : 'Stop') + '</button></div>';
+  }).join('') : '<p class="hint">No pending or active user tasks</p>';
+}
 function vTasks() {
+  setTimeout(loadUT, 0);
   return '<h2>Tasks Manage</h2><p class="hint">Users open the link, wait 6 seconds, then claim the reward</p><div class="panel">' +
     cfg.tasks.map(function (k) {
       return '<div class="rowf" data-id="' + esc(k.id) + '">' + field('Title', 'title', k.title) + field('Reward', 'reward', k.reward, 'number', 'any') + field('Link', 'link', k.link) +
         '<label class="tg"><input type="checkbox" name="active" style="width:auto" ' + (k.active ? 'checked' : '') + '>Active</label><button class="btn sm" data-a="saveTask">Save</button><button class="btn sm bad" data-a="delTask">Delete</button></div>';
-    }).join('') + '<button class="btn sec" style="margin-top:12px" data-a="addTask">+ New task</button></div>';
+    }).join('') + '<button class="btn sec" style="margin-top:12px" data-a="addTask">+ New task</button></div>' +
+    '<h2 style="margin-top:26px">User tasks</h2><p class="hint">Tasks created by users with their own balance. Stopping a task refunds the unused budget to its owner.</p><div class="panel" id="utasks"><p class="hint">Loading...</p></div>';
 }
 
 function vSettings() {
@@ -201,7 +218,7 @@ function vSettings() {
     field('App name', 'appName', s.appName) + field('App currency', 'currency', s.currency) +
     field('Reward per minute (mining)', 'perMinute', s.perMinute, 'number', 'any') + field('Reward per invite', 'perInvite', s.perInvite, 'number', 'any') +
     field('Mining session (hours)', 'sessionHours', s.sessionHours, 'number', 'any') + field('Min. amount to convert', 'minConvert', s.minConvert, 'number', 'any') +
-    field('Min. withdrawal', 'minWithdraw', s.minWithdraw, 'number', 'any') + field('Lose mining balance if not restarted within (hours after session ends, 0 = never)', 'expireHours', s.expireHours, 'number', 'any') + field('Monetag Zone ID (ad before Start Earning; empty = no ad)', 'monetagZone', s.monetagZone) + field('Bot link (https://t.me/BimboRichBot)', 'botLink', s.botLink) + field('Deposit address (shown in Add Fund)', 'depositAddress', s.depositAddress) + field('Deposit network label', 'depositNetwork', s.depositNetwork) +
+    field('Min. withdrawal', 'minWithdraw', s.minWithdraw, 'number', 'any') + field('Lose mining balance if not restarted within (hours after session ends, 0 = never)', 'expireHours', s.expireHours, 'number', 'any') + field('Monetag Zone ID (ad before Start Earning; empty = no ad)', 'monetagZone', s.monetagZone) + field('Create Task: minimum balance and budget (' + s.currency + ')', 'taskMinBalance', s.taskMinBalance, 'number', 'any') + field('Create Task: minimum reward per completion', 'taskMinReward', s.taskMinReward, 'number', 'any') + '<label class="tg"><input type="checkbox" name="taskReview" style="width:auto" ' + (s.taskReview ? 'checked' : '') + '>Admin must approve user tasks before they go live</label>' + field('Bot link (https://t.me/BimboRichBot)', 'botLink', s.botLink) + field('Deposit address (shown in Add Fund)', 'depositAddress', s.depositAddress) + field('Deposit network label', 'depositNetwork', s.depositNetwork) +
     '</div><button class="btn" style="margin-top:14px" data-a="saveSet">Save settings</button></div>' +
     '<div class="warn">The admin password is the ADMIN_KEY variable on Render. To change it, edit it there and redeploy.</div>';
 }
@@ -216,6 +233,9 @@ document.addEventListener('click', async function (e) {
     case 'retry': cfg = null; render(); break;
     case 'logout': token = ''; SS('bimbo_admin_token', null); cfg = null; render(); break;
     case 'nav': view = b.dataset.v; render(); break;
+    case 'menu': document.getElementById('drawer').classList.add('open'); break;
+    case 'menuClose': document.getElementById('drawer').classList.remove('open'); break;
+    case 'utOp': var ju = await api('/admin/utask', { id: b.dataset.id, op: b.dataset.v }); if (ju.ok) { toast(b.dataset.v === 'approve' ? 'Approved' : 'Stopped and refunded'); loadUT(); } else fail(ju); break;
     case 'tog':
       var k = b.dataset.k, v = {};
       if (k.indexOf('f.') === 0) { v.features = {}; v.features[k.slice(2)] = !cfg.settings.features[k.slice(2)]; } else v[k] = !cfg.settings[k];

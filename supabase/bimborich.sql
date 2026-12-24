@@ -61,6 +61,23 @@ create table if not exists public.funds (
 );
 create index if not exists funds_uid_idx on public.funds (uid);
 
+-- 4b) Tasks created by users (advertiser tasks, paid from the creator's balance)
+create table if not exists public.user_tasks (
+  id         text primary key,
+  owner      text not null,
+  owner_name text not null default '',
+  title      text not null,
+  link       text not null,
+  reward     numeric(20,8) not null,
+  slots      integer not null,
+  done       integer not null default 0,
+  remaining  integer not null,
+  status     text not null default 'pending',
+  time       bigint not null
+);
+create index if not exists user_tasks_owner_idx  on public.user_tasks (owner, time desc);
+create index if not exists user_tasks_status_idx on public.user_tasks (status, time desc);
+
 -- 5) Security: Row Level Security on, no policies = only the server's service key can read/write.
 alter table public.bot_users  enable row level security;
 alter table public.app_config enable row level security;
@@ -68,10 +85,11 @@ alter table public.app_users  enable row level security;
 alter table public.payouts    enable row level security;
 alter table public.deposits   enable row level security;
 alter table public.funds      enable row level security;
+alter table public.user_tasks enable row level security;
 
 -- 5b) Let the server's service_role use the tables (needed on newer Supabase projects)
 grant usage on schema public to service_role;
-grant all on public.bot_users, public.app_config, public.app_users, public.payouts, public.deposits, public.funds to service_role;
+grant all on public.bot_users, public.app_config, public.app_users, public.payouts, public.deposits, public.funds, public.user_tasks to service_role;
 alter default privileges in schema public grant all on tables to service_role;
 
 -- 6) One-call dashboard numbers (keeps the admin dashboard to a single request)

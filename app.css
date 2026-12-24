@@ -272,3 +272,5 @@ header.prof{align-items:flex-start;gap:12px;margin-bottom:14px}
 .cnt{position:absolute;top:-3px;right:-3px;min-width:19px;height:19px;padding:0 5px;border-radius:99px;background:#ff453a;color:#fff;font:700 11px/19px -apple-system,system-ui,sans-serif;font-style:normal;text-align:center;border:2px solid var(--bg);box-sizing:content-box;font-variant-numeric:tabular-nums}
 .hw{font-weight:500!important;font-size:14.5px!important;line-height:1.45;color:var(--tx)}
 .tour .trow .tt b{font-size:15px}.tour .trow .tt small{display:block;color:var(--sub);font-size:13.5px;line-height:1.4;margin-top:2px}
+
+.th{display:flex;align-items:center;justify-content:space-between;gap:10px}.th .lt{margin:2px 2px 4px}.th .tb{flex:none}

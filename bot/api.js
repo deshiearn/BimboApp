@@ -18,7 +18,7 @@ function safeEq(a, b) { const x = Buffer.from(String(a)), y = Buffer.from(String
 
 const DEF = {
   settings: {
-    appName: 'BimboRich', currency: 'USDT', perMinute: 0.00001, perInvite: 0.05, sessionHours: 24, minConvert: 0.0005, minWithdraw: 1, expireHours: 24, monetagZone: '',
+    appName: 'BimboRich', currency: 'USDT', perMinute: 0.00001, perInvite: 0.05, sessionHours: 24, minConvert: 0.0005, minWithdraw: 1, expireHours: 24, monetagZone: '', taskMinBalance: 1, taskMinReward: 0.001, taskReview: true,
     botLink: 'https://t.me/BimboRichBot', depositAddress: '', depositNetwork: 'TRC20', forceJoin: false, maintenance: false,
     features: { mining: true, game: true, tasks: true, invite: true },
   },
@@ -73,10 +73,10 @@ module.exports = function create(ctx) {
       const f = v || {}, s = Object.assign({}, cur, { features: Object.assign({}, cur.features) });
       [['appName', 40], ['currency', 10], ['depositAddress', 120], ['depositNetwork', 16]].forEach(([k, n]) => { if (k in f) s[k] = str(f[k], n); });
       if (!s.appName) s.appName = cur.appName || 'BimboRich'; if (!s.currency) s.currency = cur.currency || 'USDT';
-      [['perMinute', 0, 1000], ['perInvite', 0, 1e6], ['sessionHours', 0.1, 720], ['minConvert', 0, 1e6], ['minWithdraw', 0, 1e9], ['expireHours', 0, 720]].forEach(([k, a, b]) => { if (k in f) s[k] = num(f[k], a, b, cur[k]); });
+      [['perMinute', 0, 1000], ['perInvite', 0, 1e6], ['sessionHours', 0.1, 720], ['minConvert', 0, 1e6], ['minWithdraw', 0, 1e9], ['expireHours', 0, 720], ['taskMinBalance', 0, 1e6], ['taskMinReward', 0.00000001, 1e6]].forEach(([k, a, b]) => { if (k in f) s[k] = num(f[k], a, b, cur[k]); });
       if (f.monetagZone !== undefined) s.monetagZone = String(f.monetagZone).replace(/\D/g, '').slice(0, 12);
       if (f.botLink !== undefined && tme(str(f.botLink, 200))) s.botLink = str(f.botLink, 200).split('?')[0];
-      ['forceJoin', 'maintenance'].forEach((k) => { if (k in f) s[k] = !!f[k]; });
+      ['forceJoin', 'maintenance', 'taskReview'].forEach((k) => { if (k in f) s[k] = !!f[k]; });
       Object.keys(DEF.settings.features).forEach((k) => { if (f.features && k in f.features) s.features[k] = !!f.features[k]; });
       return s;
     }
@@ -177,11 +177,51 @@ module.exports = function create(ctx) {
     if (u.notif) { const chat = Number(String(u.id).replace(/^tg/, '')); if (chat) Promise.resolve(tg('sendMessage', { chat_id: chat, text: '\u2705 ' + title + '\n' + body })).catch(() => {}); }
   }
 
+
+  // ---------- user-created tasks (advertiser tasks paid from the creator's balance) ----------
+  const UT = {
+    live: { en: ['Your task is live', 'Approved: {n}'], hi: ['आपका टास्क लाइव है', 'स्वीकृत: {n}'], ur: ['آپ کا ٹاسک لائیو ہے', 'منظور: {n}'], bn: ['আপনার টাস্ক চালু হয়েছে', 'অনুমোদিত: {n}'], ru: ['Ваше задание запущено', 'Одобрено: {n}'], zh: ['你的任务已上线', '已通过审核：{n}'], ja: ['タスクが公開されました', '承認済み：{n}'], ne: ['तपाईंको टास्क सुरु भयो', 'स्वीकृत: {n}'] },
+    rej: { en: ['Task stopped', '{n} was stopped. {r} {c} refunded to your balance.'], hi: ['टास्क रोका गया', '{n} रोका गया। {r} {c} बैलेंस में लौटाए गए।'], ur: ['ٹاسک روک دیا گیا', '{n} روک دیا گیا۔ {r} {c} بیلنس میں واپس۔'], bn: ['টাস্ক বন্ধ হয়েছে', '{n} বন্ধ হয়েছে। {r} {c} ব্যালেন্সে ফেরত।'], ru: ['Задание остановлено', '{n} остановлено. {r} {c} возвращено на баланс.'], zh: ['任务已停止', '{n} 已停止。{r} {c} 已退回余额。'], ja: ['タスクが停止されました', '{n} は停止されました。{r} {c} を残高に返金しました。'], ne: ['टास्क रोकियो', '{n} रोकियो। {r} {c} ब्यालेन्समा फिर्ता।'] },
+    done: { en: ['Your task was completed', 'Someone completed "{n}" ({d}/{s})'], hi: ['आपका टास्क पूरा हुआ', 'किसी ने "{n}" पूरा किया ({d}/{s})'], ur: ['آپ کا ٹاسک مکمل ہوا', 'کسی نے "{n}" مکمل کیا ({d}/{s})'], bn: ['আপনার টাস্ক সম্পন্ন হয়েছে', 'কেউ "{n}" সম্পন্ন করেছে ({d}/{s})'], ru: ['Ваше задание выполнено', 'Кто-то выполнил «{n}» ({d}/{s})'], zh: ['你的任务已被完成', '有人完成了“{n}”（{d}/{s}）'], ja: ['タスクが完了されました', '誰かが「{n}」を完了しました（{d}/{s}）'], ne: ['तपाईंको टास्क पूरा भयो', 'कसैले "{n}" पूरा गर्‍यो ({d}/{s})'] },
+  };
+  function pushNote(u, title, body) {
+    u.notes = [{ id: uid(), title, body, time: Date.now(), read: false }].concat(u.notes || []).slice(0, 20);
+    if (u.notif) { const chat = Number(String(u.id).replace(/^tg/, '')); if (chat) Promise.resolve(tg('sendMessage', { chat_id: chat, text: '\u2705 ' + title + '\n' + body })).catch(() => {}); }
+  }
+  // Runs outside the caller's lock (separate lock per user, never nested) so two users can never deadlock.
+  function noteUser(userId, kind, v) {
+    return withLock(userId, async () => {
+      const u = await loadUser(userId); if (!u) return;
+      const [title, body] = (UT[kind][u.lang] || UT[kind].en).map((x) => x.replace(/\{(\w)\}/g, (_, k) => (v[k] == null ? '' : v[k])));
+      pushNote(u, title, body); await saveUser(u);
+    }).catch((e) => console.error('noteUser', e.message));
+  }
+  let utCache = { t: 0, rows: [] };
+  async function openUserTasks() {
+    if (Date.now() - utCache.t > 60000) utCache = { t: Date.now(), rows: await store.find('user_tasks', { eq: { status: 'active' }, order: 'time.desc', limit: 100 }) };
+    return utCache.rows.filter((r) => Number(r.remaining) > 0);
+  }
+  const utPub = (r) => ({ id: r.id, title: r.title, link: r.link, reward: Number(r.reward), active: true, u: true, owner: r.owner });
+  async function findTask(c, id, uidSelf) {
+    const t = c.tasks.find((x) => x.id === id && x.active); if (t) return t;
+    if (!/^u_/.test(String(id))) return null;
+    const r = await store.get('user_tasks', id);
+    return r && r.status === 'active' && Number(r.remaining) > 0 && r.owner !== uidSelf ? utPub(r) : null;
+  }
+  // refund what is left of a user task and close it (call inside withLock(owner))
+  async function closeUserTask(r, status) {
+    return withLock('t:' + r.id, async () => {
+      const f = await store.get('user_tasks', r.id); if (!f || !['pending', 'active'].includes(f.status)) return null;
+      const refund = r8(Number(f.remaining) * Number(f.reward));
+      await store.patch('user_tasks', r.id, { status, remaining: 0 }); utCache.t = 0; return refund;
+    });
+  }
+
   async function stateFor(u, c) {
     if (tick(u, c)) await saveUser(u);
     return {
       ok: true, now: Date.now(), me: pub(u), lb: await board(u),
-      cfg: { settings: c.settings, channels: c.channels.map((x) => ({ id: x.id, name: x.name, link: x.link })), tasks: c.tasks.filter((t) => t.active), ads: c.ads.filter((a) => a.active).slice(0, 1), inapp: c.inapp.slice(-20) },
+      cfg: { settings: c.settings, channels: c.channels.map((x) => ({ id: x.id, name: x.name, link: x.link })), tasks: c.tasks.filter((t) => t.active).concat((await openUserTasks()).filter((r) => r.owner !== u.id && !(u.tasks[r.id] && u.tasks[r.id].state === 'claimed')).map(utPub)), ads: c.ads.filter((a) => a.active).slice(0, 1), inapp: c.inapp.slice(-20) },
     };
   }
 
@@ -233,16 +273,48 @@ module.exports = function create(ctx) {
         return { ok: true, amount: amt, me: pub(u) };
       }
       case 'task_start': {
-        const t = c.tasks.find((x) => x.id === b.id && x.active); if (!t || !S.features.tasks) return bad('off');
+        const t = await findTask(c, b.id, u.id); if (!t || !S.features.tasks) return bad('off');
         if (!u.tasks[t.id]) { u.tasks[t.id] = { state: 'started', at: Date.now() }; await saveUser(u); }
         return { ok: true, me: pub(u), now: Date.now() };
       }
       case 'task_claim': {
-        const t = c.tasks.find((x) => x.id === b.id && x.active), st = t && u.tasks[t.id];
+        const t = await findTask(c, b.id, u.id), st = t && u.tasks[t.id];
         if (!t || !st || st.state !== 'started') return bad('bad');
         if (Date.now() - st.at < 6000) return bad('wait', { me: pub(u), now: Date.now() });
+        if (t.u) {
+          const got = await withLock('t:' + t.id, async () => {
+            const r = await store.get('user_tasks', t.id); if (!r || r.status !== 'active' || Number(r.remaining) <= 0) return null;
+            const rem = Number(r.remaining) - 1, dn = Number(r.done) + 1;
+            await store.patch('user_tasks', t.id, { remaining: rem, done: dn, status: rem <= 0 ? 'done' : 'active' }); if (rem <= 0) utCache.t = 0; return { r, dn };
+          });
+          if (!got) { u.tasks[t.id] = { state: 'claimed', at: Date.now() }; await saveUser(u); return bad('gone', { me: pub(u) }); }
+          noteUser(got.r.owner, 'done', { n: got.r.title, d: got.dn, s: got.r.slots });
+        }
         u.balance = r8(u.balance + t.reward); u.tasks[t.id] = { state: 'claimed', at: Date.now() }; notifyTask(u, t, S); await saveUser(u);
         return { ok: true, reward: t.reward, me: pub(u) };
+      }
+      case 'utask_create': {
+        if (!S.features.tasks) return bad('off');
+        const title = str(b.title, 60), link = str(b.link, 300), reward = r8(num(b.reward, 0, 1e6, 0)), budget = num(b.budget, 0, 1e9, 0);
+        if (!title || !/^https:\/\/[^\s]{3,290}$/i.test(link) || reward < S.taskMinReward) return bad('ct_bad', { m: trim(S.taskMinReward) + ' ' + S.currency });
+        if (u.balance < S.taskMinBalance) return bad('low_bal', { m: trim(S.taskMinBalance) + ' ' + S.currency });
+        const slots = Math.floor(budget / reward + 1e-9), cost = r8(slots * reward);
+        if (slots < 1 || cost < S.taskMinBalance) return bad('ct_budget', { m: trim(S.taskMinBalance) + ' ' + S.currency });
+        if (cost > u.balance) return bad('insuff', { me: pub(u) });
+        const mine = await store.find('user_tasks', { eq: { owner: u.id }, order: 'time.desc', limit: 50 });
+        if (mine.filter((x) => x.status === 'pending' || x.status === 'active').length >= 5) return bad('ct_limit');
+        u.balance = r8(u.balance - cost); await saveUser(u);
+        await store.put('user_tasks', { id: 'u_' + uid(), owner: u.id, owner_name: u.name, title, link, reward, slots, done: 0, remaining: slots, status: S.taskReview ? 'pending' : 'active', time: Date.now() });
+        utCache.t = 0; return { ok: true, me: pub(u), review: !!S.taskReview };
+      }
+      case 'utask_mine': {
+        const rows = await store.find('user_tasks', { eq: { owner: u.id }, order: 'time.desc', limit: 20 });
+        return { ok: true, rows: rows.map((r) => ({ id: r.id, title: r.title, reward: Number(r.reward), slots: Number(r.slots), done: Number(r.done), status: r.status })) };
+      }
+      case 'utask_cancel': {
+        const r = await store.get('user_tasks', str(b.id, 40)); if (!r || r.owner !== u.id) return bad('bad');
+        const refund = await closeUserTask(r, 'cancelled'); if (refund === null) return bad('bad');
+        u.balance = r8(u.balance + refund); await saveUser(u); return { ok: true, refund, me: pub(u) };
       }
       case 'wallet': {
         const a = str(b.address, 120), n = NETS.includes(b.network) ? b.network : 'TRC20';
@@ -368,6 +440,27 @@ module.exports = function create(ctx) {
           }
         });
         statsCache.t = 0; return send(res, 200, { ok: true });
+      }
+      case '/admin/utasks': {
+        const st = q.get('status') || 'open';
+        const rows = await store.find('user_tasks', { eq: ['pending', 'active', 'done', 'cancelled', 'rejected'].includes(st) ? { status: st } : {}, order: 'time.desc', limit: 100 });
+        return send(res, 200, { ok: true, rows: (st === 'open' ? rows.filter((r) => r.status === 'pending' || r.status === 'active') : rows) });
+      }
+      case '/admin/utask': {
+        const id = str(body.id, 40), r = await store.get('user_tasks', id); if (!r) return send(res, 404, bad('none'));
+        if (body.op !== 'approve' && body.op !== 'reject') return send(res, 400, bad('bad'));
+        const out = await withLock(r.owner, async () => {
+          if (body.op === 'approve') {
+            const ok = await withLock('t:' + id, async () => { const f = await store.get('user_tasks', id); if (!f || f.status !== 'pending') return false; await store.patch('user_tasks', id, { status: 'active' }); utCache.t = 0; return true; });
+            if (!ok) return bad('done');
+            noteUser(r.owner, 'live', { n: r.title }); return { ok: true };
+          }
+          const refund = await closeUserTask(r, 'rejected'); if (refund === null) return bad('done');
+          const u = await loadUser(r.owner);
+          if (u) { u.balance = r8(u.balance + refund); const [t1, b1] = (UT.rej[u.lang] || UT.rej.en).map((x) => x.replace('{n}', r.title).replace('{r}', trim(refund)).replace('{c}', c.settings.currency)); pushNote(u, t1, b1); await saveUser(u); }
+          return { ok: true, refund };
+        });
+        return send(res, 200, out);
       }
       case '/admin/fund': {
         const id = str(body.uid, 40), amt = r8(num(body.amount, -1e9, 1e9, 0)); if (!amt) return send(res, 400, bad('bad'));
