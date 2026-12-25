@@ -570,10 +570,10 @@ function doDeposit() {
   var amt = r8(parseFloat($('#d_amt').value)), net = $('#d_net').value; ui.wnet = net;
   act('deposit', { amount: isNaN(amt) ? 0 : amt, txid: $('#d_tx').value.trim(), network: net }, function () { toast(t('dep_sent')); historySheet(); });
 }
-// https://t.me/<bot> -> ?start=ref_ID (the bot opens the app); https://t.me/<bot>/<app> -> ?startapp=ref_ID
+// Opens the Mini App directly: https://t.me/<bot>?startapp=ref_ID (Main Mini App) or https://t.me/<bot>/<app>?startapp=ref_ID. The server reads the id from initData start_param.
 function refUrl(id) {
   var b = String(db.settings.botLink || '').split('?')[0].replace(/\/$/, '');
-  return b + (/t\.me\/[^\/]+\/[^\/]+$/.test(b) ? '?startapp=' : '?start=') + 'ref_' + id;
+  return b + '?startapp=ref_' + id;
 }
 function refLink() { return refUrl(me().id); }
 function copyText(l, msg) {
