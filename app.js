@@ -2,7 +2,7 @@
 'use strict';
 var $ = function (s, r) { return (r || document).querySelector(s); };
 var API = window.API, app = $('#app'), tg = window.Telegram && window.Telegram.WebApp;
-var db = { settings: { appName: 'BimboRich', currency: 'USDT', perMinute: 0.00001, perInvite: 0.05, sessionHours: 24, minConvert: 0.0005, minWithdraw: 1, expireHours: 24, monetagZone: '', botLink: 'https://t.me/BimboRichBot', depositAddress: '', depositNetwork: 'TRC20', forceJoin: false, maintenance: false, features: { mining: true, game: true, tasks: true, invite: true } }, channels: [], tasks: [], ads: [], inapp: [], lb: { top: [], rank: 0 }, me: null };
+var db = { settings: { appName: 'BimboRich', currency: 'USDT', perMinute: 0.00001, perInvite: 0.05, sessionHours: 3, minConvert: 0.0005, minWithdraw: 1, expireDays: 3, monetagZone: '', botLink: 'https://t.me/BimboRichBot', depositAddress: '', depositNetwork: 'TRC20', forceJoin: false, maintenance: false, features: { mining: true, game: true, tasks: true, invite: true } }, channels: [], tasks: [], ads: [], inapp: [], lb: { top: [], rank: 0 }, me: null };
 var ui = { tab: 'home', pick: null, opened: {}, anim: true, wtab: 'add', wnet: 'TRC20', sheet: null, pushed: false, skew: 0, busy: false, lastActive: false, hidAt: 0 };
 var r8 = function (x) { return +(+x).toFixed(8); };
 var fmt = function (n, d) { return Number(n || 0).toFixed(d === undefined ? 6 : d); };
@@ -99,7 +99,7 @@ function eff(u) {
     if (mins > 0) { p = r8(p + mins * s.perMinute); last += mins * 60000; }
     if (now() >= end) act = false;
   }
-  if (!act && m.start && s.expireHours > 0 && p > 0 && now() > m.start + (s.sessionHours + s.expireHours) * 3600e3) p = 0;
+  if (!act && m.start && s.expireDays > 0 && p > 0 && now() > m.start + s.expireDays * 86400e3) p = 0;
   return { pending: p, active: act, lastTick: last };
 }
 function hms(ms) {
@@ -201,8 +201,8 @@ function incomeCard(u) {
 }
 function idleNote(u) {
   var s = db.settings, m = u.mining, e = eff(u);
-  if (!e.active && m.start && s.expireHours > 0 && e.pending > 0) {
-    var left = m.start + (s.sessionHours + s.expireHours) * 3600e3 - now();
+  if (!e.active && m.start && s.expireDays > 0 && e.pending > 0) {
+    var left = m.start + s.expireDays * 86400e3 - now();
     if (left > 0) return t('warn_exp', { t: hms(left) });
   }
   return t('ready');
@@ -224,7 +224,7 @@ function viewHome(u) {
     (ad ? '<a class="card ad ' + A() + '" style="--d:.22s" data-a="ad" data-v="' + esc(ad.link) + '"><span class="tag">' + t('ad') + '</span><div style="flex:1"><b>' + esc(ad.title) + '</b><small>' + esc(ad.text) + '</small></div>' + ic('chev', 'go') + '</a>' : '');
 }
 function howSheet() {
-  var S = db.settings, v = { r: trim(S.perMinute) + ' ' + S.currency, h: S.sessionHours, e: S.expireHours, m: trim(S.minConvert) + ' ' + S.currency, i: trim(S.perInvite) + ' ' + S.currency, w: trim(S.minWithdraw) + ' ' + S.currency };
+  var S = db.settings, v = { r: trim(S.perMinute) + ' ' + S.currency, h: S.sessionHours, e: S.expireDays, m: trim(S.minConvert) + ' ' + S.currency, i: trim(S.perInvite) + ' ' + S.currency, w: trim(S.minWithdraw) + ' ' + S.currency };
   var rows = [['zap', 'how_1'], ['clock', 'how_2'], ['trend', 'how_3'], ['target', 'how_4'], ['gift', 'how_5'], ['up', 'how_6'], ['down', 'how_7']].map(function (r, i) {
     return '<div class="trow"><div class="ti">' + ic(r[0]) + '</div><div class="tt"><b class="hw">' + (i + 1) + '. ' + esc(t(r[1], v)) + '</b></div></div>';
   }).join('');
