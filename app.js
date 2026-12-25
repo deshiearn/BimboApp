@@ -454,7 +454,7 @@ function act(name, body, done) {
 }
 function quiet(name, body) { API.call(name, body, { timeout: 30000 }).then(function (r) { if (r.ok && r.me) db.me = r.me; }); }
 function loading(wake) {
-  app.innerHTML = '<div class="shell center"><div class="hero"><div class="splash"><i class="ring"></i><i class="ring r2"></i><img class="slogo" src="logo.jpg" alt="" onerror="this.remove()"><span class="sfb">' + ic('gem') + '</span></div><h1>' + t(wake ? 'waking' : 'loading') + '</h1><div class="ld"></div></div></div>';
+  app.innerHTML = '<div class="shell center"><div class="hero"><div class="splash"><i class="ring"></i><i class="ring r2"></i><img class="slogo" src="logo.png" alt="" onerror="this.remove()"><span class="sfb">' + ic('gem') + '</span></div><h1>' + t(wake ? 'waking' : 'loading') + '</h1><div class="ld"></div></div></div>';
 }
 function fatal(err) {
   var key = err === 'noserver' ? 'err_noserver' : err === 'auth' ? 'err_auth' : 'err_net';
