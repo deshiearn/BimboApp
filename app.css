@@ -287,3 +287,5 @@ header.prof{align-items:flex-start;gap:12px;margin-bottom:14px}
 @media(prefers-reduced-motion:reduce){.splash .slogo{animation:none}}
 .splashp{display:flex;align-items:center;justify-content:center;min-height:100vh;min-height:100dvh;padding:0}
 .splashp .splash{margin:0 auto}
+#toast{opacity:0;visibility:hidden;pointer-events:none;transition:transform .35s cubic-bezier(.2,.8,.2,1),opacity .25s,visibility .35s}
+#toast.show{opacity:1;visibility:visible}
