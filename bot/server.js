@@ -43,7 +43,7 @@ async function listUsers() {
   }
   return out;
 }
-const api = require('./api')({ store, TOKEN, ADMIN_KEY, tg });
+const api = require('./api')({ store, TOKEN, ADMIN_KEY, tg, appUrl: (ref, tab) => appUrl(ref, tab) });
 
 // ---------- broadcast engine ----------
 const jobs = new Map();
@@ -149,10 +149,11 @@ const pick = (code) => TXT[String(code || 'en').slice(0, 2).toLowerCase()] || TX
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
 // The Mini App (on Cloudflare) learns where this server lives from the ?api= parameter.
-function appUrl(ref) {
+function appUrl(ref, tab) {
   const q = [];
   if (PUBLIC_URL) q.push('api=' + encodeURIComponent(PUBLIC_URL.replace(/\/$/, '')));
   if (ref) q.push('ref=' + encodeURIComponent(ref));
+  if (tab) q.push('tab=' + encodeURIComponent(tab));
   return APP_URL + (q.length ? '?' + q.join('&') : '');
 }
 

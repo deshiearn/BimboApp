@@ -18,7 +18,7 @@ function safeEq(a, b) { const x = Buffer.from(String(a)), y = Buffer.from(String
 
 const DEF = {
   settings: {
-    appName: 'BimboRich', currency: 'USDT', perMinute: 0.00001, perInvite: 0.05, sessionHours: 24, minConvert: 0.0005, minWithdraw: 1, expireHours: 24, monetagZone: '', taskMinBalance: 1, taskMinReward: 0.001, taskReview: true,
+    appName: 'BimboRich', currency: 'USDT', perMinute: 0.00001, perInvite: 0.05, sessionHours: 24, minConvert: 0.0005, minWithdraw: 1, expireHours: 24, levelStep: 3, monetagZone: '', taskMinBalance: 1, taskMinReward: 0.001, taskReview: true,
     botLink: 'https://t.me/BimboRichBot', depositAddress: '', depositNetwork: 'TRC20', forceJoin: false, maintenance: false,
     features: { mining: true, game: true, tasks: true, invite: true },
   },
@@ -29,7 +29,7 @@ const DEF = {
 };
 
 module.exports = function create(ctx) {
-  const { store, TOKEN, ADMIN_KEY, tg } = ctx;
+  const { store, TOKEN, ADMIN_KEY, tg } = ctx, appUrl = ctx.appUrl || (() => '');
 
   // ---------- generic helpers ----------
   function send(res, code, obj) {
@@ -73,7 +73,7 @@ module.exports = function create(ctx) {
       const f = v || {}, s = Object.assign({}, cur, { features: Object.assign({}, cur.features) });
       [['appName', 40], ['currency', 10], ['depositAddress', 120], ['depositNetwork', 16]].forEach(([k, n]) => { if (k in f) s[k] = str(f[k], n); });
       if (!s.appName) s.appName = cur.appName || 'BimboRich'; if (!s.currency) s.currency = cur.currency || 'USDT';
-      [['perMinute', 0, 1000], ['perInvite', 0, 1e6], ['sessionHours', 0.1, 720], ['minConvert', 0, 1e6], ['minWithdraw', 0, 1e9], ['expireHours', 0, 720], ['taskMinBalance', 0, 1e6], ['taskMinReward', 0.00000001, 1e6]].forEach(([k, a, b]) => { if (k in f) s[k] = num(f[k], a, b, cur[k]); });
+      [['perMinute', 0, 1000], ['perInvite', 0, 1e6], ['sessionHours', 0.1, 720], ['minConvert', 0, 1e6], ['minWithdraw', 0, 1e9], ['expireHours', 0, 720], ['levelStep', 1, 1000], ['taskMinBalance', 0, 1e6], ['taskMinReward', 0.00000001, 1e6]].forEach(([k, a, b]) => { if (k in f) s[k] = num(f[k], a, b, cur[k]); });
       if (f.monetagZone !== undefined) s.monetagZone = String(f.monetagZone).replace(/\D/g, '').slice(0, 12);
       if (f.botLink !== undefined && tme(str(f.botLink, 200))) s.botLink = str(f.botLink, 200).split('?')[0];
       ['forceJoin', 'maintenance', 'taskReview'].forEach((k) => { if (k in f) s[k] = !!f[k]; });
@@ -113,14 +113,17 @@ module.exports = function create(ctx) {
 
   // Mining must be restarted daily: if a full `expireHours` passes after a session ended without a restart, the unconverted mining balance is lost.
   function tick(u, c) {
-    const m = u.mining, s = c.settings;
+    const m = u.mining, s = c.settings; let ended = false;
     if (m.active) {
       const end = m.start + s.sessionHours * 3600e3, now = Math.min(Date.now(), end);
       const mins = Math.floor((now - m.lastTick) / 60000);
       if (mins > 0) { u.pending = r8(u.pending + mins * s.perMinute); m.lastTick += mins * 60000; }
-      if (Date.now() >= end) m.active = false;
+      if (Date.now() >= end) { m.active = false; ended = true; }
     }
-    if (!m.active && m.start && s.expireHours > 0 && u.pending > 0 && Date.now() > m.start + (s.sessionHours + s.expireHours) * 3600e3) { u.pending = 0; return true; }
+    if (!m.active && m.start && s.expireHours > 0 && u.pending > 0 && Date.now() > m.start + (s.sessionHours + s.expireHours) * 3600e3) {
+      notify(u, 'expired', { p: trim(u.pending), c: s.currency }); u.pending = 0; return true;
+    }
+    if (ended) notify(u, 'mine_off', { e: s.expireHours, p: trim(u.pending), c: s.currency });
     return false;
   }
 
@@ -151,7 +154,12 @@ module.exports = function create(ctx) {
     const refId = String(ref || au.start || '').replace(/^ref_/, '').replace(/[^\w-]/g, '').slice(0, 40);
     if (/^tg\d+$/.test(refId) && refId !== id) {
       const ru = await loadUser(refId);
-      if (ru && !ru.banned) { ru.balance = r8(ru.balance + c.settings.perInvite); ru.invites++; u.refBy = refId; await saveUser(ru); }
+      if (ru && !ru.banned) { const S0 = c.settings, l0 = level(ru.invites, S0);
+        ru.balance = r8(ru.balance + S0.perInvite); ru.invites++; u.refBy = refId;
+        notify(ru, 'ref', { n: name, r: trim(S0.perInvite), c: S0.currency });
+        const l1 = level(ru.invites, S0); if (l1 > l0) notify(ru, 'level', { l: l1 });
+        await saveUser(ru);
+      }
     }
     await saveUser(u); remember(id, u); return u;
   }
@@ -173,8 +181,7 @@ module.exports = function create(ctx) {
   // In-app notification (bell) + Telegram bot message. The Telegram part never blocks or fails the request.
   function notifyTask(u, t, S) {
     const [title, body] = (NOTE[u.lang] || NOTE.en).map((x) => x.replace('{r}', trim(t.reward)).replace('{c}', S.currency).replace('{n}', t.title));
-    u.notes = [{ id: uid(), title, body, time: Date.now(), read: false }].concat(u.notes || []).slice(0, 20);
-    if (u.notif) { const chat = Number(String(u.id).replace(/^tg/, '')); if (chat) Promise.resolve(tg('sendMessage', { chat_id: chat, text: '\u2705 ' + title + '\n' + body })).catch(() => {}); }
+    pushNote(u, title, body);
   }
 
 
@@ -184,10 +191,22 @@ module.exports = function create(ctx) {
     rej: { en: ['Task stopped', '{n} was stopped. {r} {c} refunded to your balance.'], hi: ['टास्क रोका गया', '{n} रोका गया। {r} {c} बैलेंस में लौटाए गए।'], ur: ['ٹاسک روک دیا گیا', '{n} روک دیا گیا۔ {r} {c} بیلنس میں واپس۔'], bn: ['টাস্ক বন্ধ হয়েছে', '{n} বন্ধ হয়েছে। {r} {c} ব্যালেন্সে ফেরত।'], ru: ['Задание остановлено', '{n} остановлено. {r} {c} возвращено на баланс.'], zh: ['任务已停止', '{n} 已停止。{r} {c} 已退回余额。'], ja: ['タスクが停止されました', '{n} は停止されました。{r} {c} を残高に返金しました。'], ne: ['टास्क रोकियो', '{n} रोकियो। {r} {c} ब्यालेन्समा फिर्ता।'] },
     done: { en: ['Your task was completed', 'Someone completed "{n}" ({d}/{s})'], hi: ['आपका टास्क पूरा हुआ', 'किसी ने "{n}" पूरा किया ({d}/{s})'], ur: ['آپ کا ٹاسک مکمل ہوا', 'کسی نے "{n}" مکمل کیا ({d}/{s})'], bn: ['আপনার টাস্ক সম্পন্ন হয়েছে', 'কেউ "{n}" সম্পন্ন করেছে ({d}/{s})'], ru: ['Ваше задание выполнено', 'Кто-то выполнил «{n}» ({d}/{s})'], zh: ['你的任务已被完成', '有人完成了“{n}”（{d}/{s}）'], ja: ['タスクが完了されました', '誰かが「{n}」を完了しました（{d}/{s}）'], ne: ['तपाईंको टास्क पूरा भयो', 'कसैले "{n}" पूरा गर्‍यो ({d}/{s})'] },
   };
+  const NT = {"ref": {"en": ["New referral", "{n} joined with your link. +{r} {c} added."], "hi": ["नया रेफरल", "{n} आपके लिंक से जुड़ा। +{r} {c} जुड़ गया।"], "ur": ["نیا ریفرل", "{n} آپ کے لنک سے شامل ہوا۔ +{r} {c} شامل ہو گیا۔"], "bn": ["নতুন রেফারেল", "{n} আপনার লিংক দিয়ে যোগ দিয়েছে। +{r} {c} যোগ হয়েছে।"], "ru": ["Новый реферал", "{n} присоединился по вашей ссылке. +{r} {c} начислено."], "zh": ["新邀请", "{n} 通过你的链接加入。+{r} {c} 已到账。"], "ja": ["新しい招待", "{n} さんがあなたのリンクから参加しました。+{r} {c} が追加されました。"], "ne": ["नयाँ रेफरल", "{n} तपाईंको लिङ्कबाट जोडियो। +{r} {c} थपियो।"]}, "level": {"en": ["Level up!", "You reached Level {l}."], "hi": ["लेवल अप!", "आप लेवल {l} पर पहुँच गए।"], "ur": ["لیول اپ!", "آپ لیول {l} پر پہنچ گئے۔"], "bn": ["লেভেল আপ!", "আপনি লেভেল {l}-এ পৌঁছেছেন।"], "ru": ["Новый уровень!", "Вы достигли уровня {l}."], "zh": ["升级了！", "你已升到 {l} 级。"], "ja": ["レベルアップ！", "レベル {l} に到達しました。"], "ne": ["लेभल अप!", "तपाईं लेभल {l} मा पुग्नुभयो।"]}, "mine_on": {"en": ["Earning started", "You earn {r} every minute for the next {h} hours."], "hi": ["कमाई शुरू", "अगले {h} घंटे तक हर मिनट {r} मिलेगा।"], "ur": ["کمائی شروع", "اگلے {h} گھنٹے تک ہر منٹ {r} ملے گا۔"], "bn": ["আয় শুরু হয়েছে", "পরের {h} ঘণ্টা প্রতি মিনিটে {r} পাবেন।"], "ru": ["Заработок запущен", "Вы получаете {r} каждую минуту в течение {h} ч."], "zh": ["开始赚钱", "接下来 {h} 小时内每分钟获得 {r}。"], "ja": ["稼ぎを開始しました", "今後 {h} 時間、毎分 {r} を獲得します。"], "ne": ["कमाइ सुरु भयो", "अबको {h} घण्टा हरेक मिनेट {r} पाउनुहुनेछ।"]}, "mine_off": {"en": ["Earning is off", "Your session ended. Start Earning again within {e} hours or your {p} {c} mining balance will be lost."], "hi": ["कमाई बंद है", "आपका सेशन खत्म हो गया। {e} घंटे में फिर Start Earning दबाएँ, वरना {p} {c} माइनिंग बैलेंस चला जाएगा।"], "ur": ["کمائی بند ہے", "آپ کا سیشن ختم ہو گیا۔ {e} گھنٹوں میں دوبارہ Start Earning دبائیں ورنہ {p} {c} مائننگ بیلنس ختم ہو جائے گا۔"], "bn": ["আয় বন্ধ আছে", "আপনার সেশন শেষ। {e} ঘণ্টার মধ্যে আবার Start Earning চাপুন, নইলে {p} {c} মাইনিং ব্যালেন্স চলে যাবে।"], "ru": ["Заработок остановлен", "Сессия завершена. Нажмите Start Earning в течение {e} ч, иначе баланс майнинга {p} {c} сгорит."], "zh": ["赚钱已停止", "本次已结束。请在 {e} 小时内重新点击 Start Earning，否则 {p} {c} 挖矿余额将清零。"], "ja": ["稼ぎが停止しました", "セッションが終了しました。{e} 時間以内に Start Earning を押さないと、マイニング残高 {p} {c} が失効します。"], "ne": ["कमाइ बन्द छ", "तपाईंको सेसन सकियो। {e} घण्टाभित्र फेरि Start Earning थिच्नुहोस्, नत्र {p} {c} माइनिङ ब्यालेन्स जान्छ।"]}, "expired": {"en": ["Mining balance expired", "{p} {c} was lost because you did not restart in time. Tap Start Earning to begin again."], "hi": ["माइनिंग बैलेंस समाप्त", "समय पर दोबारा शुरू न करने से {p} {c} चला गया। फिर से शुरू करने के लिए Start Earning दबाएँ।"], "ur": ["مائننگ بیلنس ختم", "وقت پر دوبارہ شروع نہ کرنے سے {p} {c} ختم ہو گیا۔ دوبارہ شروع کرنے کے لیے Start Earning دبائیں۔"], "bn": ["মাইনিং ব্যালেন্স শেষ", "সময়মতো আবার শুরু না করায় {p} {c} চলে গেছে। আবার শুরু করতে Start Earning চাপুন।"], "ru": ["Баланс майнинга сгорел", "{p} {c} сгорело, так как вы не перезапустили вовремя. Нажмите Start Earning, чтобы начать снова."], "zh": ["挖矿余额已过期", "由于未及时重新开始，{p} {c} 已清零。点击 Start Earning 重新开始。"], "ja": ["マイニング残高が失効", "期限内に再開しなかったため {p} {c} が失効しました。Start Earning で再開してください。"], "ne": ["माइनिङ ब्यालेन्स सकियो", "समयमै फेरि सुरु नगर्दा {p} {c} गयो। फेरि सुरु गर्न Start Earning थिच्नुहोस्।"]}, "convert": {"en": ["Profit claimed", "{a} {c} moved to your balance."], "hi": ["प्रॉफिट क्लेम हुआ", "{a} {c} आपके बैलेंस में जुड़ गया।"], "ur": ["منافع کلیم ہو گیا", "{a} {c} آپ کے بیلنس میں شامل ہو گیا۔"], "bn": ["প্রফিট ক্লেইম হয়েছে", "{a} {c} আপনার ব্যালেন্সে যোগ হয়েছে।"], "ru": ["Прибыль получена", "{a} {c} переведено на ваш баланс."], "zh": ["收益已领取", "{a} {c} 已转入你的余额。"], "ja": ["利益を受け取りました", "{a} {c} を残高に移しました。"], "ne": ["नाफा क्लेम भयो", "{a} {c} तपाईंको ब्यालेन्समा थपियो।"]}, "wd_req": {"en": ["Payout requested", "{a} {c} is waiting for admin approval."], "hi": ["पेआउट अनुरोध भेजा", "{a} {c} एडमिन की मंज़ूरी का इंतज़ार कर रहा है।"], "ur": ["پے آؤٹ کی درخواست", "{a} {c} ایڈمن کی منظوری کا منتظر ہے۔"], "bn": ["পেআউট অনুরোধ", "{a} {c} অ্যাডমিনের অনুমোদনের অপেক্ষায় আছে।"], "ru": ["Запрос на вывод", "{a} {c} ожидает одобрения администратора."], "zh": ["提现申请已提交", "{a} {c} 正在等待管理员审核。"], "ja": ["出金をリクエストしました", "{a} {c} は管理者の承認待ちです。"], "ne": ["पेआउट अनुरोध", "{a} {c} एडमिनको स्वीकृतिको प्रतीक्षामा छ।"]}, "dep_req": {"en": ["Deposit submitted", "{a} {c} is waiting for review."], "hi": ["डिपॉज़िट जमा हुआ", "{a} {c} समीक्षा का इंतज़ार कर रहा है।"], "ur": ["ڈپازٹ جمع ہو گیا", "{a} {c} جائزے کا منتظر ہے۔"], "bn": ["ডিপোজিট জমা হয়েছে", "{a} {c} যাচাইয়ের অপেক্ষায় আছে।"], "ru": ["Пополнение отправлено", "{a} {c} ожидает проверки."], "zh": ["充值已提交", "{a} {c} 正在等待审核。"], "ja": ["入金を送信しました", "{a} {c} は審査待ちです。"], "ne": ["डिपोजिट पेश भयो", "{a} {c} समीक्षाको प्रतीक्षामा छ।"]}, "dep_ok": {"en": ["Deposit approved", "{a} {c} was added to your balance."], "hi": ["डिपॉज़िट स्वीकृत", "{a} {c} आपके बैलेंस में जुड़ गया।"], "ur": ["ڈپازٹ منظور", "{a} {c} آپ کے بیلنس میں شامل ہو گیا۔"], "bn": ["ডিপোজিট অনুমোদিত", "{a} {c} আপনার ব্যালেন্সে যোগ হয়েছে।"], "ru": ["Пополнение одобрено", "{a} {c} зачислено на ваш баланс."], "zh": ["充值已通过", "{a} {c} 已加入你的余额。"], "ja": ["入金が承認されました", "{a} {c} が残高に追加されました。"], "ne": ["डिपोजिट स्वीकृत", "{a} {c} तपाईंको ब्यालेन्समा थपियो।"]}, "dep_no": {"en": ["Deposit rejected", "Your {a} {c} deposit was rejected."], "hi": ["डिपॉज़िट अस्वीकृत", "आपका {a} {c} का डिपॉज़िट अस्वीकृत हुआ।"], "ur": ["ڈپازٹ مسترد", "آپ کا {a} {c} کا ڈپازٹ مسترد ہو گیا۔"], "bn": ["ডিপোজিট বাতিল", "আপনার {a} {c} ডিপোজিট বাতিল হয়েছে।"], "ru": ["Пополнение отклонено", "Ваше пополнение на {a} {c} отклонено."], "zh": ["充值被拒绝", "你的 {a} {c} 充值已被拒绝。"], "ja": ["入金が却下されました", "{a} {c} の入金は却下されました。"], "ne": ["डिपोजिट अस्वीकृत", "तपाईंको {a} {c} को डिपोजिट अस्वीकृत भयो।"]}, "pay_ok": {"en": ["Payout sent", "{a} {c} was paid to your wallet."], "hi": ["पेआउट भेजा गया", "{a} {c} आपके वॉलेट में भेज दिया गया।"], "ur": ["پے آؤٹ بھیج دیا گیا", "{a} {c} آپ کے والیٹ میں بھیج دیا گیا۔"], "bn": ["পেআউট পাঠানো হয়েছে", "{a} {c} আপনার ওয়ালেটে পাঠানো হয়েছে।"], "ru": ["Вывод выполнен", "{a} {c} отправлено на ваш кошелёк."], "zh": ["提现已发放", "{a} {c} 已发送到你的钱包。"], "ja": ["出金が完了しました", "{a} {c} をウォレットに送金しました。"], "ne": ["पेआउट पठाइयो", "{a} {c} तपाईंको वालेटमा पठाइयो।"]}, "pay_no": {"en": ["Payout rejected", "{a} {c} was returned to your balance."], "hi": ["पेआउट अस्वीकृत", "{a} {c} आपके बैलेंस में लौटा दिया गया।"], "ur": ["پے آؤٹ مسترد", "{a} {c} آپ کے بیلنس میں واپس کر دیا گیا۔"], "bn": ["পেআউট বাতিল", "{a} {c} আপনার ব্যালেন্সে ফেরত দেওয়া হয়েছে।"], "ru": ["Вывод отклонён", "{a} {c} возвращено на ваш баланс."], "zh": ["提现被拒绝", "{a} {c} 已退回你的余额。"], "ja": ["出金が却下されました", "{a} {c} を残高に返金しました。"], "ne": ["पेआउट अस्वीकृत", "{a} {c} तपाईंको ब्यालेन्समा फिर्ता गरियो।"]}, "credit": {"en": ["Balance added", "Admin added {a} {c} to your balance."], "hi": ["बैलेंस जुड़ा", "एडमिन ने आपके बैलेंस में {a} {c} जोड़े।"], "ur": ["بیلنس شامل ہوا", "ایڈمن نے آپ کے بیلنس میں {a} {c} شامل کیے۔"], "bn": ["ব্যালেন্স যোগ হয়েছে", "অ্যাডমিন আপনার ব্যালেন্সে {a} {c} যোগ করেছে।"], "ru": ["Баланс пополнен", "Администратор добавил {a} {c} на ваш баланс."], "zh": ["余额增加", "管理员向你的余额增加了 {a} {c}。"], "ja": ["残高が追加されました", "管理者が {a} {c} を残高に追加しました。"], "ne": ["ब्यालेन्स थपियो", "एडमिनले तपाईंको ब्यालेन्समा {a} {c} थप्यो।"]}, "debit": {"en": ["Balance adjusted", "Admin removed {a} {c} from your balance."], "hi": ["बैलेंस समायोजित", "एडमिन ने आपके बैलेंस से {a} {c} घटाए।"], "ur": ["بیلنس ایڈجسٹ", "ایڈمن نے آپ کے بیلنس سے {a} {c} کم کیے۔"], "bn": ["ব্যালেন্স সমন্বয়", "অ্যাডমিন আপনার ব্যালেন্স থেকে {a} {c} কমিয়েছে।"], "ru": ["Баланс скорректирован", "Администратор списал {a} {c} с вашего баланса."], "zh": ["余额已调整", "管理员从你的余额中扣除了 {a} {c}。"], "ja": ["残高が調整されました", "管理者が残高から {a} {c} を差し引きました。"], "ne": ["ब्यालेन्स समायोजन", "एडमिनले तपाईंको ब्यालेन्सबाट {a} {c} घटायो।"]}};
+  const OPEN = {"en": "Open notifications", "hi": "नोटिफिकेशन खोलें", "ur": "نوٹیفکیشنز کھولیں", "bn": "নোটিফিকেশন খুলুন", "ru": "Открыть уведомления", "zh": "查看通知", "ja": "通知を開く", "ne": "सूचना खोल्नुहोस्"};
   function pushNote(u, title, body) {
     u.notes = [{ id: uid(), title, body, time: Date.now(), read: false }].concat(u.notes || []).slice(0, 20);
-    if (u.notif) { const chat = Number(String(u.id).replace(/^tg/, '')); if (chat) Promise.resolve(tg('sendMessage', { chat_id: chat, text: '\u2705 ' + title + '\n' + body })).catch(() => {}); }
+    if (u.notif) {
+      const chat = Number(String(u.id).replace(/^tg/, ''));
+      const kb = { inline_keyboard: [[{ text: OPEN[u.lang] || OPEN.en, web_app: { url: appUrl('', 'notif') } }]] };
+      if (chat) Promise.resolve(tg('sendMessage', { chat_id: chat, text: '\u2705 ' + title + '\n' + body, reply_markup: kb })).catch(() => {});
+    }
   }
+  // Push an in-app note and a Telegram message (with an "Open notifications" button) for one event.
+  function notify(u, kind, v) {
+    const [title, body] = (NT[kind][u.lang] || NT[kind].en).map((x) => x.replace(/\{(\w)\}/g, (_, k) => (v && v[k] != null ? v[k] : '')));
+    pushNote(u, title, body);
+  }
+  const level = (inv, S) => Math.min(5, 1 + Math.floor(inv / (S.levelStep || 3)));
   // Runs outside the caller's lock (separate lock per user, never nested) so two users can never deadlock.
   function noteUser(userId, kind, v) {
     return withLock(userId, async () => {
@@ -262,14 +281,14 @@ module.exports = function create(ctx) {
       }
       case 'mine': {
         if (!S.features.mining) return bad('off');
-        tick(u, c); if (!u.mining.active) { const n = Date.now(); u.mining = { active: true, start: n, lastTick: n }; }
+        tick(u, c); if (!u.mining.active) { const n = Date.now(); u.mining = { active: true, start: n, lastTick: n }; notify(u, 'mine_on', { r: trim(S.perMinute) + ' ' + S.currency, h: S.sessionHours }); }
         await saveUser(u); return { ok: true, me: pub(u) };
       }
       case 'stop': tick(u, c); u.mining.active = false; await saveUser(u); return { ok: true, me: pub(u) };
       case 'convert': {
         tick(u, c);
         if (u.pending < S.minConvert) { await saveUser(u); return bad('min_c', { m: trim(S.minConvert) + ' ' + S.currency, me: pub(u) }); }
-        const amt = u.pending; u.balance = r8(u.balance + amt); u.pending = 0; await saveUser(u);
+        const amt = u.pending; u.balance = r8(u.balance + amt); u.pending = 0; notify(u, 'convert', { a: trim(amt), c: S.currency }); await saveUser(u);
         return { ok: true, amount: amt, me: pub(u) };
       }
       case 'task_start': {
@@ -328,7 +347,7 @@ module.exports = function create(ctx) {
         if (!(amt >= S.minWithdraw) || !(amt > 0)) return bad('min_w', { m: trim(S.minWithdraw) + ' ' + S.currency });
         if (amt > u.balance) return bad('insuff');
         if (await store.count('payouts', { eq: { uid: u.id, status: 'pending' } }) >= 5) return bad('too_many');
-        const before = u.balance; u.wallet = { address: addr, network: net }; u.balance = r8(u.balance - amt); await saveUser(u);
+        const before = u.balance; u.wallet = { address: addr, network: net }; u.balance = r8(u.balance - amt); notify(u, 'wd_req', { a: trim(amt), c: S.currency }); await saveUser(u);
         try { await store.put('payouts', { id: uid(), uid: u.id, name: u.name, amount: amt, address: addr, network: net, status: 'pending', time: Date.now() }); }
         catch (e) { u.balance = before; await saveUser(u).catch(() => {}); throw e; }
         return { ok: true, me: pub(u) };
@@ -341,6 +360,7 @@ module.exports = function create(ctx) {
         if (await store.count('deposits', { eq: { uid: u.id, status: 'pending' } }) >= 5) return bad('too_many');
         try { await store.put('deposits', { id: uid(), uid: u.id, name: u.name, amount: amt, network: net, txid: tx, status: 'pending', time: Date.now() }); }
         catch (e) { if (/409|23505|duplicate/i.test(e.message)) return bad('dup_tx'); throw e; }
+        notify(u, 'dep_req', { a: trim(amt), c: S.currency }); await saveUser(u);
         return { ok: true };
       }
       case 'history': {
@@ -434,9 +454,11 @@ module.exports = function create(ctx) {
           const fresh = await store.get(t, id); if (!fresh || fresh.status !== 'pending') return;
           await store.patch(t, id, { status: ok ? 'paid' : 'rejected' });
           const u = await loadUser(r.uid);
-          if (u && ((isP && no) || (!isP && ok))) {
-            u.balance = r8(u.balance + Number(r.amount)); await saveUser(u);
-            if (!isP) await store.put('funds', { id: uid(), uid: u.id, name: u.name, amount: Number(r.amount), note: 'Deposit ' + r.txid, time: Date.now() });
+          if (u) {
+            const cur = (await loadCfg()).settings.currency, v = { a: trim(Number(r.amount)), c: cur };
+            if ((isP && no) || (!isP && ok)) u.balance = r8(u.balance + Number(r.amount));
+            notify(u, isP ? (ok ? 'pay_ok' : 'pay_no') : (ok ? 'dep_ok' : 'dep_no'), v); await saveUser(u);
+            if (!isP && ok) await store.put('funds', { id: uid(), uid: u.id, name: u.name, amount: Number(r.amount), note: 'Deposit ' + r.txid, time: Date.now() });
           }
         });
         statsCache.t = 0; return send(res, 200, { ok: true });
@@ -467,7 +489,7 @@ module.exports = function create(ctx) {
         const out = await withLock(id, async () => {
           const u = await loadUser(id); if (!u) return bad('none');
           if (u.balance + amt < 0) return bad('insuff');
-          u.balance = r8(u.balance + amt); await saveUser(u);
+          u.balance = r8(u.balance + amt); notify(u, amt > 0 ? 'credit' : 'debit', { a: trim(Math.abs(amt)), c: (await loadCfg()).settings.currency }); await saveUser(u);
           await store.put('funds', { id: uid(), uid: u.id, name: u.name, amount: amt, note: str(body.note, 120), time: Date.now() }); return { ok: true };
         });
         return send(res, 200, out);
@@ -484,6 +506,17 @@ module.exports = function create(ctx) {
       return await adminApi(req, res, path, new URL(req.url, 'http://x').searchParams, b);
     } catch (e) { console.error('api error', path, e.message); return send(res, 500, bad('server')); }
   }
+  // Every 5 min: find sessions that already ended, so the "Earning is off" note goes out even if the user never opens the app.
+  async function sweep() {
+    try {
+      const c = await loadCfg(), end = c.settings.sessionHours * 3600e3, now = Date.now();
+      for (const r of await store.activeMiners(500)) {
+        const m = r.data && r.data.mining; if (!m || !m.active || now < m.start + end) continue;
+        await withLock(r.id, async () => { const u = await loadUser(r.id); if (u && u.mining.active) { tick(u, c); await saveUser(u); } });
+      }
+    } catch (e) { console.error('sweep', e.message); }
+  }
+  setInterval(sweep, 5 * 60e3).unref();
   setInterval(() => { store.count('app_config').catch(() => {}); }, 12 * 3600e3).unref(); // keeps a free Supabase project from pausing
-  return { handle, isAdmin, loadCfg, send, tick, verifyInit, mkToken };
+  return { handle, isAdmin, loadCfg, send, tick, sweep, verifyInit, mkToken };
 };

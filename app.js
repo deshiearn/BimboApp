@@ -178,7 +178,7 @@ function renderTab() {
 }
 function off() { return '<div class="card empty rise">' + ic('lock', 'big') + '<br>' + t('off') + '</div>'; }
 
-function level(u) { return 1 + Math.floor(u.invites / 5); }
+function level(u) { return Math.min(5, 1 + Math.floor(u.invites / ((db.settings && db.settings.levelStep) || 3))); }
 function incParts(v) { var s = (+v).toFixed(9), i = s.indexOf('.'); return [s.slice(0, i + 5), s.slice(i + 5)]; }
 function incVal(u) {
   var e = eff(u), v = e.pending;
@@ -465,7 +465,8 @@ function loadState(first) {
   API.call('state', { ref: qs.get('ref') || '' }, { timeout: 80000 }).then(function (r) {
     clearTimeout(wk);
     if (!r.ok) return fatal(r.err);
-    apply(r); render(); setTimeout(checkBroadcast, 800);
+    apply(r); render();
+    if (first && qs.get('tab') === 'notif' && me() && me().lang) { msgSheet(allMsgs()); markRead(); } else setTimeout(checkBroadcast, 800);
   });
 }
 

@@ -22,6 +22,7 @@ function memStore() {
       rows = rows.slice(o.offset || 0, (o.offset || 0) + (o.limit || 1000));
       return JSON.parse(JSON.stringify(rows));
     },
+    async activeMiners(limit) { return JSON.parse(JSON.stringify([...tb('app_users').values()].filter((u) => u.data && u.data.mining && u.data.mining.active).slice(0, limit || 500))); },
     async count(t, o = {}) { return [...tb(t).values()].filter((r) => match(r, o)).length; },
     async stats() {
       const U = [...tb('app_users').values()], P = [...tb('payouts').values()], D = [...tb('deposits').values()];
@@ -67,6 +68,7 @@ function sbStore(url, key) {
       const r = await req(t + '?' + p.join('&'), { headers: { prefer: 'count=exact' } });
       const m = /\/(\d+)$/.exec(r.headers.get('content-range') || ''); return m ? Number(m[1]) : 0;
     },
+    async activeMiners(limit) { return (await req('app_users?data->mining->>active=eq.true&select=*&limit=' + (limit || 500))).json(); },
     async stats() { const r = await req('rpc/admin_stats', { method: 'POST', body: '{}' }); return r.json(); },
   };
 }
