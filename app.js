@@ -436,6 +436,7 @@ function apply(r) {
   if (r.me) db.me = r.me;
   if (r.cfg) { db.settings = r.cfg.settings; db.channels = r.cfg.channels; db.tasks = r.cfg.tasks; db.ads = r.cfg.ads; db.inapp = r.cfg.inapp; }
   if (r.lb) db.lb = r.lb;
+  if (r.me && r.cfg && r.me.lang) { try { localStorage.setItem('bimbo_cache', JSON.stringify({ me: db.me, cfg: r.cfg, lb: db.lb, id: db.me.id })); } catch (e) {} }
 }
 function act(name, body, done) {
   if (ui.busy) return;
@@ -453,18 +454,16 @@ function act(name, body, done) {
   });
 }
 function quiet(name, body) { API.call(name, body, { timeout: 30000 }).then(function (r) { if (r.ok && r.me) db.me = r.me; }); }
-function loading(wake) {
-  app.innerHTML = '<div class="shell center"><div class="hero"><div class="splash"><i class="ring"></i><i class="ring r2"></i><img class="slogo" src="logo.png" alt="" onerror="this.remove()"><span class="sfb">' + ic('gem') + '</span></div><h1>' + t(wake ? 'waking' : 'loading') + '</h1><div class="ld"></div></div></div>';
-}
+function loading() { app.innerHTML = ''; } // no loading screen: the last known state is shown instantly instead
 function fatal(err) {
   var key = err === 'noserver' ? 'err_noserver' : err === 'auth' ? 'err_auth' : 'err_net';
   app.innerHTML = '<div class="shell center"><div class="hero rise"><div class="logo">' + ic('help') + '</div><h1>' + t(key) + '</h1></div><button class="cta rise" data-a="retry">' + t('retry') + '</button></div>';
 }
 function loadState(first) {
-  var wk = first && setTimeout(function () { if (!me()) loading(true); }, 3500);
+  var wk = 0;
   API.call('state', { ref: qs.get('ref') || '' }, { timeout: 80000 }).then(function (r) {
     clearTimeout(wk);
-    if (!r.ok) return fatal(r.err);
+    if (!r.ok) return (me() && r.err !== 'auth') ? 0 : fatal(r.err);
     apply(r); render();
     if (first && qs.get('tab') === 'notif' && me() && me().lang) { msgSheet(allMsgs()); markRead(); } else setTimeout(checkBroadcast, 800);
   });
@@ -516,7 +515,7 @@ document.addEventListener('click', function (e) {
   var b = e.target.closest('[data-a]'); if (!b || b.disabled) return;
   var a = b.dataset.a, v = b.dataset.v; hap('light');
   switch (a) {
-    case 'retry': loading(false); loadState(true); break;
+    case 'retry': loading(); loadState(true); break;
     case 'pick': ui.pick = v; viewLang(); break;
     case 'langOk': act('prefs', { lang: ui.pick }, function () { ui.pick = null; ui.anim = true; render(); }); break;
     case 'ch': var ch = db.channels.filter(function (c) { return c.id === v; })[0]; if (ch) openLink(ch.link); ui.opened[v] = true; viewJoin(); break;
@@ -600,7 +599,10 @@ if (tg) {
   try { ['safeAreaChanged', 'contentSafeAreaChanged', 'fullscreenChanged'].forEach(function (ev) { tg.onEvent(ev, applyInsets); }); } catch (e) {}
   applyInsets();
 }
-loading(false);
+loading();
+(function () {
+  try { var c = JSON.parse(localStorage.getItem('bimbo_cache') || 'null'); var tu = tg && tg.initDataUnsafe && tg.initDataUnsafe.user; if (c && c.me && c.cfg && tu && c.id === 'tg' + tu.id) { apply({ me: c.me, cfg: c.cfg, lb: c.lb }); render(); } } catch (e) {}
+})();
 loadState(true);
 })();
 
