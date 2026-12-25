@@ -334,6 +334,7 @@ function syncBack() {
 }
 if (tg && tg.BackButton) { try { tg.BackButton.onClick(goBack); } catch (e) {} }
 addEventListener('popstate', function () { ui.pushed = false; if (canBack()) goBack(); });
+function u0() { return me(); }
 function netSel(id, cur) { return '<select id="' + id + '">' + NETS.map(function (n) { return '<option ' + (cur === n ? 'selected' : '') + '>' + n + '</option>'; }).join('') + '</select>'; }
 
 function walletSheet() {
@@ -343,13 +344,11 @@ function walletSheet() {
     body = '<p class="note">' + ic('info', 'sm') + t('dep_note') + '</p>' +
       '<div class="fld"><span>' + t('dep_addr') + ' · ' + esc(s.depositNetwork || 'TRC20') + '</span>' +
       (addr ? '<div class="addrbox"><code>' + esc(addr) + '</code><button class="ib sm" data-a="copyAddr" aria-label="' + t('copy') + '">' + ic('copy') + '</button></div>' : '<div class="addrbox off">' + t('addr_unset') + '</div>') + '</div>' +
-      '<label class="fld"><span>' + t('net') + '</span>' + netSel('d_net', ui.wnet) + '</label>' +
       '<label class="fld"><span>' + t('amount') + ' (' + c + ')</span><input id="d_amt" type="number" inputmode="decimal" step="any" placeholder="0.00"></label>' +
       '<label class="fld"><span>' + t('txid') + '</span><input id="d_tx" autocomplete="off" placeholder="0x... / T..."></label>' +
       '<button class="cta" data-a="deposit">' + ic('down') + t('submit') + '</button>';
   } else {
     body = '<label class="fld"><span>' + t('addr') + '</span><input id="w_addr" value="' + esc(u.wallet.address) + '" placeholder="T..." autocomplete="off"></label>' +
-      '<label class="fld"><span>' + t('net') + '</span>' + netSel('w_net', u.wallet.network) + '</label>' +
       '<label class="fld"><span>' + t('amount') + ' (min ' + trim(s.minWithdraw) + ' ' + c + ')</span><input id="w_amt" type="number" inputmode="decimal" step="any" placeholder="0.00"></label>' +
       '<button class="cta" data-a="withdraw">' + ic('up') + t('wd') + '</button>' +
       '<button class="cta ghost" data-a="saveWallet">' + t('save') + '</button>';
@@ -551,7 +550,7 @@ document.addEventListener('click', function (e) {
     case 'how': howSheet(); break;
     case 'wtab': ui.wtab = v; walletSheet(); break;
     case 'history': historySheet(); break;
-    case 'saveWallet': act('wallet', { address: $('#w_addr').value.trim(), network: $('#w_net').value }, function () { toast(t('saved')); }); break;
+    case 'saveWallet': act('wallet', { address: $('#w_addr').value.trim(), network: u0().wallet.network }, function () { toast(t('saved')); }); break;
     case 'withdraw': doWithdraw(); break;
     case 'deposit': doDeposit(); break;
     case 'bell': msgSheet(allMsgs()); markRead(); break;
@@ -567,10 +566,10 @@ document.addEventListener('click', function (e) {
 });
 function doWithdraw() {
   var amt = r8(parseFloat($('#w_amt').value));
-  act('withdraw', { amount: isNaN(amt) ? 0 : amt, address: $('#w_addr') ? $('#w_addr').value.trim() : '', network: $('#w_net') ? $('#w_net').value : 'TRC20' }, function () { toast(t('wd_sent')); walletSheet(); renderTab(); });
+  act('withdraw', { amount: isNaN(amt) ? 0 : amt, address: $('#w_addr') ? $('#w_addr').value.trim() : '' }, function () { toast(t('wd_sent')); walletSheet(); renderTab(); });
 }
 function doDeposit() {
-  var amt = r8(parseFloat($('#d_amt').value)), net = $('#d_net').value; ui.wnet = net;
+  var amt = r8(parseFloat($('#d_amt').value)), net = db.settings.depositNetwork || 'TRC20';
   act('deposit', { amount: isNaN(amt) ? 0 : amt, txid: $('#d_tx').value.trim(), network: net }, function () { toast(t('dep_sent')); historySheet(); });
 }
 // Opens the Mini App directly: https://t.me/<bot>?startapp=ref_ID (Main Mini App) or https://t.me/<bot>/<app>?startapp=ref_ID. The server reads the id from initData start_param.
