@@ -82,6 +82,7 @@ function av(u, cls) {
 var mq = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : { matches: false };
 function applyTheme() {
   var u = me(), m = u ? u.theme : 'system';
+  if (u) { try { localStorage.setItem('bimbo_theme', m); } catch (e) {} } else { try { m = localStorage.getItem('bimbo_theme') || 'system'; } catch (e) {} }
   if (m === 'system') m = (tg && tg.colorScheme) ? tg.colorScheme : (mq.matches ? 'dark' : 'light');
   document.documentElement.dataset.theme = m;
   if (tg) { var bgc = m === 'dark' ? '#000000' : '#f2f2f7'; try { tg.setBackgroundColor(bgc); tg.setHeaderColor(bgc); tg.setBottomBarColor(bgc); } catch (e) {} }
@@ -601,6 +602,7 @@ if (tg) {
   try { ['safeAreaChanged', 'contentSafeAreaChanged', 'fullscreenChanged'].forEach(function (ev) { tg.onEvent(ev, applyInsets); }); } catch (e) {}
   applyInsets();
 }
+applyTheme();
 loading();
 loadState(true);
 })();
