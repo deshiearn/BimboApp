@@ -289,3 +289,4 @@ header.prof{align-items:flex-start;gap:12px;margin-bottom:14px}
 .splashp .splash{margin:0 auto}
 #toast{opacity:0;visibility:hidden;pointer-events:none;transition:transform .35s cubic-bezier(.2,.8,.2,1),opacity .25s,visibility .35s}
 #toast.show{opacity:1;visibility:visible}
+.game.tap{cursor:pointer;-webkit-tap-highlight-color:transparent;transition:transform .15s}.game.tap:active{transform:scale(.97)}

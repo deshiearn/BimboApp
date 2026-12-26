@@ -2,7 +2,7 @@
 'use strict';
 var $ = function (s, r) { return (r || document).querySelector(s); };
 var API = window.API, app = $('#app'), tg = window.Telegram && window.Telegram.WebApp;
-var db = { settings: { appName: 'BimboRich', currency: 'USDT', perMinute: 0.00001, perInvite: 0.05, sessionHours: 3, minConvert: 0.0005, minWithdraw: 1, expireDays: 3, monetagZone: '', botLink: 'https://t.me/BimboRichBot', depositAddress: '', depositNetwork: 'TRC20', forceJoin: false, maintenance: false, features: { mining: true, game: true, tasks: true, invite: true } }, channels: [], tasks: [], ads: [], inapp: [], lb: { top: [], rank: 0 }, me: null };
+var db = { settings: { appName: 'BimboRich', currency: 'USDT', perMinute: 0.00001, perInvite: 0.05, sessionHours: 3, minConvert: 0.0005, minWithdraw: 1, gameRate: 0.00000001, expireDays: 3, monetagZone: '', botLink: 'https://t.me/BimboRichBot', depositAddress: '', depositNetwork: 'TRC20', forceJoin: false, maintenance: false, features: { mining: true, game: true, tasks: true, invite: true } }, channels: [], tasks: [], ads: [], inapp: [], lb: { top: [], rank: 0 }, me: null };
 var ui = { tab: 'home', pick: null, opened: {}, anim: true, wtab: 'add', wnet: 'TRC20', sheet: null, pushed: false, skew: 0, busy: false, lastActive: false, hidAt: 0 };
 var r8 = function (x) { return +(+x).toFixed(8); };
 var fmt = function (n, d) { return Number(n || 0).toFixed(d === undefined ? 6 : d); };
@@ -220,7 +220,7 @@ function viewHome(u) {
   var s = db.settings, F = s.features;
   var ad = db.ads.filter(function (a) { return a.active; })[0];
   return (F.mining ? incomeCard(u) + twoCards(u) : '') +
-    (F.game ? '<section class="card game ' + A() + '" style="--d:.18s"><div class="gi">' + ic('game') + '</div><div style="flex:1"><b>' + t('game') + '</b><small>' + t('game_s') + '</small></div><span class="badge">' + ic('lock') + t('soon') + '</span></section>' : '') +
+    (F.game ? '<section class="card game tap ' + A() + '" style="--d:.18s" data-a="game"><div class="gi">' + ic('game') + '</div><div style="flex:1"><b>' + t('game') + '</b><small>' + t('game_s') + '</small></div>' + ic('chev', 'go') + '</section>' : '') +
     (ad ? '<a class="card ad ' + A() + '" style="--d:.22s" data-a="ad" data-v="' + esc(ad.link) + '"><span class="tag">' + t('ad') + '</span><div style="flex:1"><b>' + esc(ad.title) + '</b><small>' + esc(ad.text) + '</small></div>' + ic('chev', 'go') + '</a>' : '');
 }
 function howSheet() {
@@ -322,8 +322,9 @@ function sheet(html, name) {
 function closeSheet() { var w = $('#sheet'); ui.sheet = null; if (w) { w.id = 'sheet-x'; w.classList.remove('in'); setTimeout(function () { w.remove(); }, 280); } syncBack(); }
 
 /* ---------- back button (Telegram BackButton / browser history) ---------- */
-function canBack() { return !!ui.sheet || ui.tab !== 'home'; }
+function canBack() { return !!ui.game || !!ui.sheet || ui.tab !== 'home'; }
 function goBack() {
+  if (ui.game) { DinoGame.close(); return; }
   if (ui.sheet) { if (ui.sheet === 'history') walletSheet(); else closeSheet(); }
   else if (ui.tab !== 'home') { ui.tab = 'home'; ui.anim = true; renderTab(); }
   syncBack();
@@ -493,6 +494,20 @@ document.addEventListener('visibilitychange', function () { if (document.hidden)
 
 /* ---------- Monetag rewarded ad (zone id comes from the admin panel) ---------- */
 var adState = {};
+function openGame() {
+  if (ui.game || !window.DinoGame) return;
+  ui.game = true; syncBack();
+  var s = db.settings;
+  DinoGame.open({
+    t: t, rate: s.gameRate, currency: s.currency, ad: showAd,
+    api: {
+      start: function () { return API.call('game_start', {}, { timeout: 30000 }); },
+      end: function (secs) { return API.call('game_end', { secs: secs }, { timeout: 30000 }).then(function (r) { if (r && r.me) { db.me = r.me; } return r; }); }
+    },
+    onEarn: function () { if (ui.tab === 'home') renderTab(); },
+    onClose: function () { ui.game = false; syncBack(); renderTab(); }
+  });
+}
 function showAd(done) {
   var z = String(db.settings.monetagZone || '').replace(/\D/g, '');
   if (!z) return done();
@@ -553,6 +568,7 @@ document.addEventListener('click', function (e) {
     case 'saveWallet': act('wallet', { address: $('#w_addr').value.trim(), network: u0().wallet.network }, function () { toast(t('saved')); }); break;
     case 'withdraw': doWithdraw(); break;
     case 'deposit': doDeposit(); break;
+    case 'game': openGame(); break;
     case 'bell': msgSheet(allMsgs()); markRead(); break;
     case 'ad': openLink(v); break;
     case 'ctOpen': ctaskSheet(); break;

@@ -18,7 +18,7 @@ function safeEq(a, b) { const x = Buffer.from(String(a)), y = Buffer.from(String
 
 const DEF = {
   settings: {
-    appName: 'BimboRich', currency: 'USDT', perMinute: 0.00001, perInvite: 0.05, sessionHours: 3, minConvert: 0.0005, minWithdraw: 1, expireDays: 3, levelStep: 3, monetagZone: '', taskMinBalance: 1, taskMinReward: 0.001, taskReview: true,
+    appName: 'BimboRich', currency: 'USDT', perMinute: 0.00001, perInvite: 0.05, sessionHours: 3, minConvert: 0.0005, minWithdraw: 1, expireDays: 3, levelStep: 3, gameRate: 0.00000001, gameDailyCap: 7200, monetagZone: '', taskMinBalance: 1, taskMinReward: 0.001, taskReview: true,
     botLink: 'https://t.me/BimboRichBot', depositAddress: '', depositNetwork: 'TRC20', forceJoin: false, maintenance: false,
     features: { mining: true, game: true, tasks: true, invite: true },
   },
@@ -73,7 +73,7 @@ module.exports = function create(ctx) {
       const f = v || {}, s = Object.assign({}, cur, { features: Object.assign({}, cur.features) });
       [['appName', 40], ['currency', 10], ['depositAddress', 120], ['depositNetwork', 16]].forEach(([k, n]) => { if (k in f) s[k] = str(f[k], n); });
       if (!s.appName) s.appName = cur.appName || 'BimboRich'; if (!s.currency) s.currency = cur.currency || 'USDT';
-      [['perMinute', 0, 1000], ['perInvite', 0, 1e6], ['sessionHours', 0.1, 720], ['minConvert', 0, 1e6], ['minWithdraw', 0, 1e9], ['expireDays', 0, 365], ['levelStep', 1, 1000], ['taskMinBalance', 0, 1e6], ['taskMinReward', 0.00000001, 1e6]].forEach(([k, a, b]) => { if (k in f) s[k] = num(f[k], a, b, cur[k]); });
+      [['perMinute', 0, 1000], ['perInvite', 0, 1e6], ['sessionHours', 0.1, 720], ['minConvert', 0, 1e6], ['minWithdraw', 0, 1e9], ['expireDays', 0, 365], ['levelStep', 1, 1000], ['gameRate', 0, 1], ['gameDailyCap', 0, 86400], ['taskMinBalance', 0, 1e6], ['taskMinReward', 0.00000001, 1e6]].forEach(([k, a, b]) => { if (k in f) s[k] = num(f[k], a, b, cur[k]); });
       if (f.monetagZone !== undefined) s.monetagZone = String(f.monetagZone).replace(/\D/g, '').slice(0, 12);
       if (f.botLink !== undefined && tme(str(f.botLink, 200))) s.botLink = str(f.botLink, 200).split('?')[0];
       ['forceJoin', 'maintenance', 'taskReview'].forEach((k) => { if (k in f) s[k] = !!f[k]; });
@@ -206,6 +206,7 @@ module.exports = function create(ctx) {
     const [title, body] = (NT[kind][u.lang] || NT[kind].en).map((x) => x.replace(/\{(\w)\}/g, (_, k) => (v && v[k] != null ? v[k] : '')));
     pushNote(u, title, body);
   }
+  const gameRuns = new Map(); // userId -> start time of the running game (anti-cheat: earnings can never exceed wall-clock time)
   const level = (inv, S) => Math.min(5, 1 + Math.floor(inv / (S.levelStep || 3)));
   // Runs outside the caller's lock (separate lock per user, never nested) so two users can never deadlock.
   function noteUser(userId, kind, v) {
@@ -283,6 +284,26 @@ module.exports = function create(ctx) {
         if (!S.features.mining) return bad('off');
         tick(u, c); if (!u.mining.active) { const n = Date.now(); u.mining = { active: true, start: n, lastTick: n }; notify(u, 'mine_on', { r: trim(S.perMinute) + ' ' + S.currency, h: S.sessionHours }); }
         await saveUser(u); return { ok: true, me: pub(u) };
+      }
+      case 'game_start': {
+        if (!S.features.game) return bad('off');
+        gameRuns.set(u.id, Date.now());
+        const day = new Date().toISOString().slice(0, 10), gd = u.gameDay && u.gameDay.d === day ? u.gameDay : { d: day, s: 0 };
+        return { ok: true, left: S.gameDailyCap > 0 ? Math.max(0, S.gameDailyCap - gd.s) : -1 };
+      }
+      case 'game_end': {
+        if (!S.features.game) return bad('off');
+        const t0 = gameRuns.get(u.id); gameRuns.delete(u.id);
+        if (!t0) return { ok: true, amount: 0, secs: 0, left: 0, capped: false, me: pub(u) };
+        const day = new Date().toISOString().slice(0, 10), gd = u.gameDay && u.gameDay.d === day ? u.gameDay : { d: day, s: 0 };
+        let secs = Math.floor(Math.max(0, Math.min(num(b.secs, 0, 86400, 0), (Date.now() - t0) / 1000 + 1, 3600)));
+        let left = S.gameDailyCap > 0 ? Math.max(0, S.gameDailyCap - gd.s) : Infinity;
+        const capped = secs > left; secs = Math.min(secs, left);
+        const amt = r8(secs * S.gameRate);
+        tick(u, c); gd.s += secs; u.gameDay = gd;
+        if (amt > 0) u.pending = r8(u.pending + amt);
+        await saveUser(u);
+        return { ok: true, amount: amt, secs, capped, left: S.gameDailyCap > 0 ? Math.max(0, S.gameDailyCap - gd.s) : -1, me: pub(u) };
       }
       case 'stop': tick(u, c); u.mining.active = false; await saveUser(u); return { ok: true, me: pub(u) };
       case 'convert': {
