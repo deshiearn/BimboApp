@@ -34,15 +34,29 @@ async function saveUser(u) {
   try { await store.put('bot_users', Object.assign({ last_seen: new Date().toISOString() }, u)); } catch (e) { console.error('saveUser', e.message); }
 }
 async function setActive(chatId, active) { botSeen.delete(chatId); try { await store.patch('bot_users', chatId, { active }); } catch (e) { console.error('setActive', e.message); } }
-async function listUsers() {
-  const out = []; const page = 1000;
+async function listUsers(langs) {
+  const out = []; const page = 1000, want = Array.isArray(langs) && langs.length ? langs.map(String) : null;
   for (let off = 0; ; off += page) {
-    const rows = await store.find('bot_users', { eq: { active: true }, order: 'chat_id.asc', limit: page, offset: off, select: 'chat_id' });
-    rows.forEach((x) => out.push(x.chat_id));
+    const rows = await store.find('bot_users', { eq: { active: true }, order: 'chat_id.asc', limit: page, offset: off, select: 'chat_id,first_name,lang' });
+    rows.forEach((x) => { if (!want || want.includes(String(x.lang || 'en').slice(0, 2).toLowerCase())) out.push({ id: x.chat_id, name: x.first_name || '' }); });
     if (rows.length < page) break;
   }
   return out;
 }
+let langCache = { t: 0, v: null };
+async function langCounts() {
+  if (langCache.v && Date.now() - langCache.t < 60000) return langCache.v;
+  const v = {}, page = 1000;
+  for (let off = 0; ; off += page) {
+    const rows = await store.find('bot_users', { eq: { active: true }, order: 'chat_id.asc', limit: page, offset: off, select: 'lang' });
+    rows.forEach((x) => { const l = String(x.lang || 'en').slice(0, 2).toLowerCase(); v[l] = (v[l] || 0) + 1; });
+    if (rows.length < page) break;
+  }
+  langCache = { t: Date.now(), v };
+  return v;
+}
+async function cfgGet(key, d) { try { const r = await store.get('app_config', key); return r && r.value != null ? r.value : d; } catch (e) { return d; } }
+async function cfgSet(key, value) { try { await store.put('app_config', { key, value, updated_at: new Date().toISOString() }); } catch (e) { console.error('cfgSet', e.message); } }
 const api = require('./api')({ store, TOKEN, ADMIN_KEY, tg, appUrl: (ref, tab) => appUrl(ref, tab) });
 
 // ---------- broadcast engine ----------
@@ -65,7 +79,8 @@ function keyboard(buttons) {
   });
   return rows.length ? { inline_keyboard: rows } : undefined;
 }
-// returns a function(chatId) -> {ok, blocked, message_id}
+const personal = (t, u) => t.replace(/\{name\}/gi, () => esc((u && u.name) || 'friend'));
+// returns a function(chatId, user) -> {ok, blocked, message_id}
 function buildSender(p) {
   const markup = keyboard(p.buttons);
   const parse_mode = p.parse_mode === 'none' ? undefined : 'HTML';
@@ -80,14 +95,14 @@ function buildSender(p) {
   if (!text && !p.photo) throw new Error('Message is empty');
   if (p.photo) {
     if (text.length > 1024) throw new Error('Caption is limited to 1024 characters when a photo is attached');
-    return (chat) => tg('sendPhoto', Object.assign({ chat_id: chat, photo: p.photo, caption: text || undefined, parse_mode, reply_markup: markup }, common));
+    return (chat, u) => tg('sendPhoto', Object.assign({ chat_id: chat, photo: p.photo, caption: text ? personal(text, u) : undefined, parse_mode, reply_markup: markup }, common));
   }
   if (text.length > 4096) throw new Error('Text is limited to 4096 characters');
-  return (chat) => tg('sendMessage', Object.assign({ chat_id: chat, text, parse_mode, reply_markup: markup, disable_web_page_preview: !!p.nopreview }, common));
+  return (chat, u) => tg('sendMessage', Object.assign({ chat_id: chat, text: personal(text, u), parse_mode, reply_markup: markup, disable_web_page_preview: !!p.nopreview }, common));
 }
-async function deliver(send, chat, pin) {
+async function deliver(send, chat, pin, user) {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const j = await send(chat);
+    const j = await send(chat, user);
     if (j.ok) {
       if (pin && j.result && j.result.message_id) await tg('pinChatMessage', { chat_id: chat, message_id: j.result.message_id, disable_notification: true });
       return { ok: true };
@@ -100,35 +115,64 @@ async function deliver(send, chat, pin) {
 async function runJob(job, send, p) {
   job.status = 'running';
   try {
-    const ids = await listUsers();
+    const ids = await listUsers(p.langs);
     job.total = ids.length;
     const BATCH = 20; // Telegram allows about 30 messages per second
     for (let i = 0; i < ids.length; i += BATCH) {
       const t0 = Date.now();
-      await Promise.all(ids.slice(i, i + BATCH).map(async (chat) => {
-        const r = await deliver(send, chat, p.pin);
+      await Promise.all(ids.slice(i, i + BATCH).map(async (usr) => {
+        const chat = usr.id, r = await deliver(send, chat, p.pin, usr);
         if (r.ok) job.sent++; else { job.failed++; if (r.blocked) { job.blocked++; setActive(chat, false); } else if (!job.lastError) job.lastError = r.error; }
       }));
       const wait = 1050 - (Date.now() - t0); if (wait > 0) await sleep(wait);
     }
-    job.status = 'done';
   } catch (e) { job.status = 'error'; job.lastError = e.message; }
   job.finished = Date.now();
+  const fin = job.status === 'error' ? 'error' : 'done';
+  await recordHist(job, p, fin); job.status = fin; // saved before the admin sees "done"
 }
+const plain = (t) => String(t || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().slice(0, 90);
+function summary(p) { return p.mode === 'forward' ? 'Channel post ' + (p.source || '') : (p.photo ? '[photo] ' : '') + plain(p.text); }
+async function recordHist(job, p, fin) {
+  const h = await cfgGet('bc_hist', []);
+  h.unshift({ id: job.id, time: job.started, status: fin || job.status, total: job.total, sent: job.sent, failed: job.failed, blocked: job.blocked, error: job.lastError || '', text: summary(p), langs: p.langs || [], payload: p });
+  await cfgSet('bc_hist', h.slice(0, 30));
+}
+function startJob(p, send) {
+  const job = { id: Math.random().toString(36).slice(2, 10), status: 'queued', total: 0, sent: 0, failed: 0, blocked: 0, started: Date.now() };
+  jobs.set(job.id, job); if (jobs.size > 20) jobs.delete(jobs.keys().next().value);
+  runJob(job, send, p); return job;
+}
+let schedBusy = false;
+async function schedTick() {
+  if (schedBusy) return; schedBusy = true;
+  try {
+    const list = await cfgGet('bc_sched', []), now = Date.now(), due = list.filter((x) => x.at <= now);
+    if (due.length) {
+      await cfgSet('bc_sched', list.filter((x) => x.at > now));
+      for (const d of due) { try { startJob(d.payload, buildSender(d.payload)); } catch (e) { console.error('scheduled broadcast', e.message); } }
+    }
+  } catch (e) { console.error('schedTick', e.message); } finally { schedBusy = false; }
+}
+setInterval(schedTick, 20000).unref();
 function json(res, code, obj) { res.writeHead(code, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(obj)); }
 async function handleAdmin(req, res, body) {
   if (!api.isAdmin(req)) return json(res, 401, { ok: false, error: 'Wrong admin key' });
   const path = req.url.split('?')[0];
-  if (path === '/stats') { const n = await store.count('bot_users', { eq: { active: true } }).catch(() => 0); return json(res, 200, { ok: true, users: n, storage: useDb ? 'supabase' : 'memory (lost on restart)' }); }
+  if (path === '/broadcast/history') return json(res, 200, { ok: true, history: await cfgGet('bc_hist', []), scheduled: await cfgGet('bc_sched', []), running: [...jobs.values()].filter((j) => j.status === 'running' || j.status === 'queued') });
+  if (path === '/broadcast/cancel') { let b2; try { b2 = JSON.parse(body); } catch (e) { b2 = {}; } const l = await cfgGet('bc_sched', []); await cfgSet('bc_sched', l.filter((x) => x.id !== b2.id)); return json(res, 200, { ok: true }); }
+  if (path === '/stats') { const n = await store.count('bot_users', { eq: { active: true } }).catch(() => 0); return json(res, 200, { ok: true, users: n, langs: await langCounts().catch(() => ({})), storage: useDb ? 'supabase' : 'memory (lost on restart)' }); }
   if (path === '/broadcast/status') { const id = new URL(req.url, 'http://x').searchParams.get('id'); const j = jobs.get(id); return j ? json(res, 200, { ok: true, job: j }) : json(res, 404, { ok: false, error: 'Unknown job' }); }
   if (path === '/broadcast') {
     let p; try { p = JSON.parse(body); } catch (e) { return json(res, 400, { ok: false, error: 'Bad JSON' }); }
     let send; try { send = buildSender(p); } catch (e) { return json(res, 400, { ok: false, error: e.message }); }
-    if (p.test_chat_id) { const r = await deliver(send, p.test_chat_id, p.pin); return json(res, r.ok ? 200 : 400, r.ok ? { ok: true, test: true } : { ok: false, error: r.error || 'Failed. Open the bot and press Start first.' }); }
+    if (p.at && Number(p.at) > Date.now() + 15000) {
+      const list = await cfgGet('bc_sched', []); const item = { id: Math.random().toString(36).slice(2, 10), at: Number(p.at), payload: p, text: summary(p), langs: p.langs || [] };
+      list.push(item); await cfgSet('bc_sched', list.slice(-20)); return json(res, 200, { ok: true, scheduled: true, id: item.id });
+    }
+    if (p.test_chat_id) { const r = await deliver(send, p.test_chat_id, p.pin, { name: p.test_name || 'Admin' }); return json(res, r.ok ? 200 : 400, r.ok ? { ok: true, test: true } : { ok: false, error: r.error || 'Failed. Open the bot and press Start first.' }); }
     if (!useDb) console.warn('Broadcasting from memory only; configure Supabase to keep users.');
-    const job = { id: Math.random().toString(36).slice(2, 10), status: 'queued', total: 0, sent: 0, failed: 0, blocked: 0, started: Date.now() };
-    jobs.set(job.id, job); if (jobs.size > 20) jobs.delete(jobs.keys().next().value);
-    runJob(job, send, p);
+    const job = startJob(p, send);
     return json(res, 200, { ok: true, id: job.id });
   }
   return json(res, 404, { ok: false });
@@ -182,12 +226,12 @@ const server = http.createServer((req, res) => {
   if (req.method === 'OPTIONS') { res.writeHead(204, { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type,x-admin-key,x-init,authorization', 'access-control-allow-methods': 'GET,POST,OPTIONS', 'access-control-max-age': '86400' }); return res.end(); }
   const path = req.url.split('?')[0];
   const isApi = path.startsWith('/api/') || path.startsWith('/admin/');
-  if (req.method === 'GET' && !isApi && path !== '/stats' && path !== '/broadcast/status') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('BimboRich server is running'); } // health check / keep-alive ping (no database use)
+  if (req.method === 'GET' && !isApi && path !== '/stats' && path !== '/broadcast/status' && path !== '/broadcast/history') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('BimboRich server is running'); } // health check / keep-alive ping (no database use)
   let body = '';
   req.on('data', (c) => { body += c; if (body.length > 1e6) req.destroy(); });
   req.on('end', () => {
     if (isApi) return api.handle(req, res, path, body);
-    if (req.method === 'GET' || (req.method === 'POST' && path === '/broadcast')) return handleAdmin(req, res, body).catch((e) => json(res, 500, { ok: false, error: e.message }));
+    if (req.method === 'GET' || (req.method === 'POST' && (path === '/broadcast' || path === '/broadcast/cancel'))) return handleAdmin(req, res, body).catch((e) => json(res, 500, { ok: false, error: e.message }));
     if (req.method === 'POST' && path === '/webhook/' + SECRET) {
       if (req.headers['x-telegram-bot-api-secret-token'] !== SECRET) { res.writeHead(403); return res.end(); }
       res.writeHead(200); res.end('ok'); // answer fast, then process

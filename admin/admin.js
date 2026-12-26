@@ -6,7 +6,7 @@ var LS = function (k, v) { try { if (v === undefined) return localStorage.getIte
 var SS = function (k, v) { try { if (v === undefined) return sessionStorage.getItem(k) || ''; if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) {} return ''; };
 var base = (LS('bimbo_admin_api') || String(window.BIMBO_API || '')).replace(/\/$/, '');
 var token = SS('bimbo_admin_token');
-window.ADM = { base: function () { return base; }, token: function () { return token; } };
+window.ADM = { base: function () { return base; }, token: function () { return token; }, inapp: function (title, body) { if (!cfg) return; return saveCfg('inapp', cfg.inapp.concat([{ id: rid(), title: title, body: body, time: Date.now() }])); } };
 var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
 var ICO = {
   menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
@@ -134,10 +134,8 @@ function vBroadcast() {
   var list = cfg.inapp.slice().reverse().map(function (b) {
     return '<div class="trow"><div><b>' + esc(b.title) + '</b><small>' + esc(b.body) + '</small><small>' + new Date(b.time).toLocaleString() + '</small></div><button class="btn sm bad" data-a="delBc" data-id="' + esc(b.id) + '">Delete</button></div>';
   }).join('');
-  return '<h2>Broadcast System</h2><p class="hint">Send to every Telegram user of the bot, or show an in-app popup.</p>' + (window.TGB ? window.TGB.html() : '') +
-    '<h3 class="sub">In-app popup</h3><p class="hint">Users see it as a popup (if notifications are on) and in the bell inbox.</p>' +
-    '<div class="panel"><div id="bcForm"><label class="f"><span>Title</span><input id="bc_t" placeholder="New task available!"></label><label class="f" style="display:block;margin-top:12px"><span>Message</span><textarea id="bc_b"></textarea></label></div><button class="btn" style="margin-top:12px" data-a="send">Send to all users</button></div>' +
-    '<div class="panel"><h3>History</h3>' + (list || '<p class="hint">Nothing sent yet</p>') + '</div>';
+  return '<h2>Broadcast</h2><p class="hint">Write once, preview live, send to Telegram and the app.</p>' + (window.TGB ? window.TGB.html() : '') +
+    (list ? '<div class="panel" style="margin-top:26px"><h3>In-app popups</h3>' + list + '</div>' : '');
 }
 
 function vAds() {
