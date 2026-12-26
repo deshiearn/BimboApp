@@ -220,7 +220,7 @@ function viewHome(u) {
   var s = db.settings, F = s.features;
   var ad = db.ads.filter(function (a) { return a.active; })[0];
   return (F.mining ? incomeCard(u) + twoCards(u) : '') +
-    (F.game ? '<section class="gcard tap ' + A() + '" style="--d:.18s" data-a="game"><div class="gc-l"><span class="gc-tag">' + t('game').toUpperCase() + '</span><b>Dino Run</b><small>' + t('game_s') + '</small><div class="gc-row"><span class="gc-chip">+' + (db.settings.gameRate || 0.00000001).toFixed(8) + ' ' + t('g_per') + '</span></div><span class="gc-play"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>' + t('g_play') + '</span></div><div class="gc-r"><i class="gc-moon"></i>' + DinoGame.icon() + '<i class="gc-gr"></i><i class="gc-cac"></i></div></section>' : '') +
+    (F.game ? '<section class="gcard tap ' + A() + '" style="--d:.18s" data-a="game"><div class="gc-l"><span class="gc-tag">' + t('game').toUpperCase() + '</span><b>Dino Run</b><small>' + t('game_s') + '</small><div class="gc-row"><span class="gc-chip">+' + (db.settings.gameRate || 0.00000001).toFixed(8) + ' ' + t('g_per') + '</span></div><span class="gc-play"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>' + t('g_play') + '</span></div><div class="gc-r"><i class="gc-moon"></i>' + DINO_SVG + '<i class="gc-gr"></i><i class="gc-cac"></i></div></section>' : '') +
     (ad ? '<a class="card ad ' + A() + '" style="--d:.22s" data-a="ad" data-v="' + esc(ad.link) + '"><span class="tag">' + t('ad') + '</span><div style="flex:1"><b>' + esc(ad.title) + '</b><small>' + esc(ad.text) + '</small></div>' + ic('chev', 'go') + '</a>' : '');
 }
 function howSheet() {
@@ -454,18 +454,19 @@ function act(name, body, done) {
   });
 }
 function quiet(name, body) { API.call(name, body, { timeout: 30000 }).then(function (r) { if (r.ok && r.me) db.me = r.me; }); }
-function loading() { app.innerHTML = '<div class="shell center splashp"><div class="splash"><img class="slogo" src="logo.png" alt="" onerror="this.remove()"><span class="sfb">' + ic('gem') + '</span></div></div>'; }
+function loading() { app.innerHTML = '<div class="shell center splashp"><div class="splash"><img class="slogo" src="logo.webp" alt="" onerror="this.remove()"><span class="sfb">' + ic('gem') + '</span></div></div>'; }
 function fatal(err) {
   var key = err === 'noserver' ? 'err_noserver' : err === 'auth' ? 'err_auth' : 'err_net';
   app.innerHTML = '<div class="shell center"><div class="hero rise"><div class="logo">' + ic('help') + '</div><h1>' + t(key) + '</h1></div><button class="cta rise" data-a="retry">' + t('retry') + '</button></div>';
 }
 function loadState(first) {
-  var wk = 0, t0 = Date.now(), wait = first ? 1400 : 0;
+  var wk = 0, t0 = Date.now(), wait = first ? 900 : 0;
   API.call('state', { ref: qs.get('ref') || '' }, { timeout: 80000 }).then(function (r) {
     clearTimeout(wk);
     var go = function () {
     if (!r.ok) return (me() && r.err !== 'auth') ? 0 : fatal(r.err);
     apply(r); render();
+    if (first) setTimeout(function () { loadGame(function () {}); }, 2500);
     if (first && qs.get('tab') === 'notif' && me() && me().lang) { msgSheet(allMsgs()); markRead(); } else setTimeout(checkBroadcast, 800);
     };
     var left = wait - (Date.now() - t0); if (left > 0) setTimeout(go, left); else go();
@@ -494,8 +495,18 @@ document.addEventListener('visibilitychange', function () { if (document.hidden)
 
 /* ---------- Monetag rewarded ad (zone id comes from the admin panel) ---------- */
 var adState = {};
+var DINO_SVG = '<svg class="dino-ic" viewBox="0 0 22 23" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M14 0h7v1h-7zM13 1h9v1h-9zM13 2h2v1h-2zM16 2h6v1h-6zM13 3h9v1h-9zM13 4h9v1h-9zM13 5h6v1h-6zM13 6h5v1h-5zM0 7h1v1h-1zM12 7h5v1h-5zM0 8h1v1h-1zM11 8h6v1h-6zM0 9h2v1h-2zM11 9h6v1h-6zM0 10h3v1h-3zM10 10h7v1h-7zM18 10h1v1h-1zM0 11h4v1h-4zM9 11h9v1h-9zM19 11h2v1h-2zM0 12h5v1h-5zM8 12h11v1h-11zM20 12h1v1h-1zM0 13h5v1h-5zM7 13h13v1h-13zM1 14h20v1h-20zM2 15h18v1h-18zM3 16h16v1h-16zM4 17h14v1h-14zM5 18h4v1h-4zM11 18h4v1h-4zM5 19h3v1h-3zM12 19h3v1h-3zM5 20h2v1h-2zM12 20h2v1h-2zM6 21h2v1h-2zM11 21h2v1h-2zM5 22h3v1h-3zM11 22h3v1h-3z"/></svg>';
+var gameLoading = null;
+function loadGame(cb) {
+  if (window.DinoGame) return cb();
+  if (!gameLoading) { gameLoading = []; var sc = document.createElement('script'); sc.src = 'game.js'; sc.onload = function () { var q = gameLoading; gameLoading = null; q.forEach(function (f) { f(); }); }; sc.onerror = function () { gameLoading = null; toast(t('err_net')); }; document.head.appendChild(sc); }
+  gameLoading.push(cb);
+}
 function openGame() {
-  if (ui.game || !window.DinoGame) return;
+  if (ui.game) return;
+  loadGame(function () { if (!ui.game) openGame2(); });
+}
+function openGame2() {
   ui.game = true; syncBack();
   var s = db.settings;
   DinoGame.open({
