@@ -220,7 +220,7 @@ function viewHome(u) {
   var s = db.settings, F = s.features;
   var ad = db.ads.filter(function (a) { return a.active; })[0];
   return (F.mining ? incomeCard(u) + twoCards(u) : '') +
-    (F.game ? '<section class="card game tap ' + A() + '" style="--d:.18s" data-a="game"><div class="gi">' + ic('game') + '</div><div style="flex:1"><b>' + t('game') + '</b><small>' + t('game_s') + '</small></div>' + ic('chev', 'go') + '</section>' : '') +
+    (F.game ? '<section class="gcard tap ' + A() + '" style="--d:.18s" data-a="game"><div class="gc-l"><span class="gc-tag">' + t('game').toUpperCase() + '</span><b>Dino Run</b><small>' + t('game_s') + '</small><div class="gc-row"><span class="gc-chip">+' + (db.settings.gameRate || 0.00000001).toFixed(8) + ' ' + t('g_per') + '</span></div><span class="gc-play"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>' + t('g_play') + '</span></div><div class="gc-r"><i class="gc-moon"></i>' + DinoGame.icon() + '<i class="gc-gr"></i><i class="gc-cac"></i></div></section>' : '') +
     (ad ? '<a class="card ad ' + A() + '" style="--d:.22s" data-a="ad" data-v="' + esc(ad.link) + '"><span class="tag">' + t('ad') + '</span><div style="flex:1"><b>' + esc(ad.title) + '</b><small>' + esc(ad.text) + '</small></div>' + ic('chev', 'go') + '</a>' : '');
 }
 function howSheet() {
