@@ -309,3 +309,5 @@ header.prof{align-items:flex-start;gap:12px;margin-bottom:14px}
 @keyframes gcc{from{transform:translateX(30px)}to{transform:translateX(-150px)}}
 @media(prefers-reduced-motion:reduce){.gc-r .dino-ic,.gc-cac{animation:none}}
 .gcard{margin-top:14px}
+.rrow .nm small{display:block;color:var(--sub);font-weight:500;font-size:12.5px;margin-top:2px}
+.rrow .pt{font-weight:800;color:#17c97f;font-variant-numeric:tabular-nums}

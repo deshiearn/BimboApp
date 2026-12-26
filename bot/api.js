@@ -29,7 +29,7 @@ const DEF = {
 };
 
 module.exports = function create(ctx) {
-  const { store, TOKEN, ADMIN_KEY, tg } = ctx, appUrl = ctx.appUrl || (() => '');
+  const { store, TOKEN, ADMIN_KEY, tg } = ctx, regBot = ctx.regBot || (() => {}), appUrl = ctx.appUrl || (() => '');
 
   // ---------- generic helpers ----------
   function send(res, code, obj) {
@@ -93,14 +93,14 @@ module.exports = function create(ctx) {
   const remember = (id, u) => { cache.delete(id); cache.set(id, u); if (cache.size > 3000) cache.delete(cache.keys().next().value); };
   const toRow = (u) => ({
     id: u.id, name: u.name, username: u.username, photo: u.photo, balance: u.balance, pending: u.pending, invites: u.invites, banned: u.banned, created: u.created,
-    data: { lang: u.lang, theme: u.theme, notif: u.notif, joined: u.joined, toured: u.toured, mining: u.mining, wallet: u.wallet, tasks: u.tasks, seen: u.seen, notes: u.notes, refBy: u.refBy },
+    data: { lang: u.lang, theme: u.theme, notif: u.notif, joined: u.joined, toured: u.toured, mining: u.mining, wallet: u.wallet, tasks: u.tasks, seen: u.seen, notes: u.notes, refBy: u.refBy, gameDay: u.gameDay },
   });
   function fromRow(r) {
     const d = r.data || {};
     return {
       id: r.id, name: r.name, username: r.username, photo: r.photo, balance: Number(r.balance), pending: Number(r.pending), invites: Number(r.invites), banned: !!r.banned, created: Number(r.created),
       lang: d.lang || null, theme: d.theme || 'system', notif: d.notif !== false, joined: !!d.joined, toured: !!d.toured, mining: d.mining || { active: false, start: 0, lastTick: 0 },
-      wallet: d.wallet || { address: '', network: 'TRC20' }, tasks: d.tasks || {}, seen: d.seen || [], notes: d.notes || [], refBy: d.refBy || null,
+      wallet: d.wallet || { address: '', network: 'TRC20' }, tasks: d.tasks || {}, seen: d.seen || [], notes: d.notes || [], refBy: d.refBy || null, gameDay: d.gameDay || null,
     };
   }
   async function loadUser(id) {
@@ -142,6 +142,7 @@ module.exports = function create(ctx) {
   async function ensureUser(au, ref, c) {
     const id = 'tg' + au.user.id, f = au.user;
     const name = (str(f.first_name, 40) + ' ' + str(f.last_name, 40)).trim() || str(f.username, 40) || 'User';
+    regBot(f);
     let u = await loadUser(id);
     if (u) {
       if (u.name !== name || (f.photo_url && u.photo !== f.photo_url.slice(0, 300)) || u.username !== str(f.username, 40)) {
@@ -266,6 +267,10 @@ module.exports = function create(ctx) {
         if (b.notif !== undefined) u.notif = !!b.notif;
         if (b.toured) u.toured = true;
         await saveUser(u); return { ok: true, me: pub(u) };
+      }
+      case 'refs': {
+        const rows = await store.byRef(u.id, 50);
+        return { ok: true, total: u.invites, list: rows.map((r) => ({ name: r.name, photo: r.photo, time: r.created })) };
       }
       case 'seen': {
         const ids = c.inapp.map((x) => x.id);

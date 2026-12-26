@@ -287,14 +287,14 @@ function loadMyTasks() {
 function viewInvite(u) {
   if (!db.settings.features.invite) return off();
   var s = db.settings, c = esc(s.currency), link = refUrl(u.id);
-  var arr = db.lb.top, rank = db.lb.rank;
-  function row(x, i, me_) { return '<div class="rrow ' + (me_ ? 'me' : '') + '"><div class="rk r' + (i < 3 ? i + 1 : 0) + '">' + (i + 1) + '</div>' + av(x, 'sm') + '<div class="nm">' + esc(x.name) + (me_ ? ' · ' + t('you') : '') + '</div><div class="ct">' + x.invites + ' <small>' + t('invs') + '</small></div></div>'; }
-  var top = arr.slice(0, 10).map(function (x, i) { return row(x, i, x.id === u.id); }).join('');
-  if (rank > 10) top += row(u, rank - 1, true);
+  if (!db.refs || db.refs.total !== u.invites) { if (!db.refsBusy) { db.refsBusy = true; API.call('refs', {}, { timeout: 30000 }).then(function (r) { db.refsBusy = false; if (r && r.ok) { db.refs = r; if (ui.tab === 'invite') renderTab(); } }, function () { db.refsBusy = false; if (!db.refs) db.refs = { total: u.invites, list: [] }; }); } }
+  var rl = db.refs && db.refs.list || [];
+  var list = rl.length ? rl.map(function (x, i) { return '<div class="rrow">' + av(x, 'sm') + '<div class="nm">' + esc(x.name) + '<small>' + t('joined') + ' ' + new Date(x.time).toLocaleDateString() + '</small></div><div class="pt">+' + trim(s.perInvite) + '</div></div>'; }).join('')
+    : '<div class="empty" style="padding:26px 18px;text-align:center;color:var(--sub);font-size:14px;line-height:1.5">' + (db.refs ? t('no_refs', { r: trim(s.perInvite) + ' ' + s.currency }) : '...') + '</div>';
   return '<section class="card invhero ' + A() + '"><div class="em">' + ic('gift') + '</div><h3>' + t('inv_t') + '</h3><p>' + t('inv_s', { r: trim(s.perInvite) + ' ' + s.currency }) + '</p>' +
     '<div class="linkbox">' + esc(link) + '</div><div class="row"><button data-a="copy">' + ic('copy') + t('copy') + '</button><button data-a="share">' + ic('share') + t('share') + '</button></div></section>' +
     '<div class="stats ' + A() + '" style="--d:.06s"><div class="stat"><b>' + u.invites + '</b><small>' + t('invs') + '</small></div><div class="stat"><b>' + trim(u.invites * s.perInvite) + '</b><small>' + t('earned') + ' · ' + c + '</small></div></div>' +
-    '<h4 class="sec">' + ic('trophy', 'sm') + t('lb') + '</h4><div class="list ' + A() + '" style="--d:.1s">' + top + '</div>';
+    '<h4 class="sec">' + ic('invite', 'sm') + t('my_refs') + ' · ' + u.invites + '</h4><div class="list ' + A() + '" style="--d:.1s">' + list + '</div>';
 }
 
 function viewSettings(u) {
@@ -576,7 +576,7 @@ document.addEventListener('click', function (e) {
       act('utask_create', { title: $('#c_title').value, link: $('#c_link').value.trim(), reward: parseFloat($('#c_rew').value), budget: parseFloat($('#c_bud').value) }, function (r) { toast(t(r.review ? 'ct_sent' : 'ct_live')); ctaskSheet(); renderTab(); });
       break;
     case 'ctCancel': if (confirm(t('ct_cancel') + '?')) act('utask_cancel', { id: v }, function () { toast(t('st_cancelled')); ctaskSheet(); renderTab(); }); break;
-    case 'tourOk': me().toured = true; quiet('prefs', { toured: true }); closeSheet(); break;
+    case 'tourOk': try { if (tg && tg.requestWriteAccess && !(tg.initDataUnsafe.user || {}).allows_write_to_pm) tg.requestWriteAccess(); } catch (e) {} me().toured = true; quiet('prefs', { toured: true }); closeSheet(); break;
     case 'close': closeSheet(); break;
   }
 });

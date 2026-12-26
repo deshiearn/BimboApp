@@ -23,6 +23,7 @@ function memStore() {
       return JSON.parse(JSON.stringify(rows));
     },
     async activeMiners(limit) { return JSON.parse(JSON.stringify([...tb('app_users').values()].filter((u) => u.data && u.data.mining && u.data.mining.active).slice(0, limit || 500))); },
+    async byRef(id, limit) { return JSON.parse(JSON.stringify([...tb('app_users').values()].filter((u) => u.data && u.data.refBy === id).sort((a, b) => b.created - a.created).slice(0, limit || 50))); },
     async count(t, o = {}) { return [...tb(t).values()].filter((r) => match(r, o)).length; },
     async stats() {
       const U = [...tb('app_users').values()], P = [...tb('payouts').values()], D = [...tb('deposits').values()];
@@ -69,6 +70,7 @@ function sbStore(url, key) {
       const m = /\/(\d+)$/.exec(r.headers.get('content-range') || ''); return m ? Number(m[1]) : 0;
     },
     async activeMiners(limit) { return (await req('app_users?data->mining->>active=eq.true&select=*&limit=' + (limit || 500))).json(); },
+    async byRef(id, limit) { return (await req('app_users?data->>refBy=eq.' + encodeURIComponent(id) + '&select=id,name,photo,created,invites&order=created.desc&limit=' + (limit || 50))).json(); },
     async stats() { const r = await req('rpc/admin_stats', { method: 'POST', body: '{}' }); return r.json(); },
   };
 }

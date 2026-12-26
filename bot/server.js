@@ -33,6 +33,29 @@ async function saveUser(u) {
   botSeen.set(u.chat_id, now); if (botSeen.size > 20000) botSeen.clear();
   try { await store.put('bot_users', Object.assign({ last_seen: new Date().toISOString() }, u)); } catch (e) { console.error('saveUser', e.message); }
 }
+// Mini App users who never pressed /start are still reachable in most cases: remember them for broadcasts (never re-activates blocked users).
+const regSeen = new Set();
+async function regBot(f) {
+  const chat = Number(f.id); if (!chat || regSeen.has(chat)) return;
+  regSeen.add(chat); if (regSeen.size > 50000) regSeen.clear();
+  try {
+    if (await store.get('bot_users', chat)) return;
+    await store.put('bot_users', { chat_id: chat, first_name: String(f.first_name || '').slice(0, 60), username: String(f.username || '').slice(0, 60), lang: String(f.language_code || 'en').slice(0, 5), active: true, last_seen: new Date().toISOString() });
+  } catch (e) { console.error('regBot', e.message); }
+}
+async function syncAppUsers() {
+  const have = new Set(), page = 1000; let added = 0, scanned = 0;
+  for (let off = 0; ; off += page) { const rows = await store.find('bot_users', { order: 'chat_id.asc', limit: page, offset: off, select: 'chat_id' }); rows.forEach((x) => have.add(Number(x.chat_id))); if (rows.length < page) break; }
+  for (let off = 0; ; off += page) {
+    const rows = await store.find('app_users', { order: 'id.asc', limit: page, offset: off, select: 'id,name,username,data' });
+    const todo = rows.filter((r) => { scanned++; const c = Number(String(r.id).replace(/^tg/, '')); return c && !have.has(c); });
+    for (let i = 0; i < todo.length; i += 20) await Promise.all(todo.slice(i, i + 20).map((r) => store.put('bot_users', { chat_id: Number(String(r.id).replace(/^tg/, '')), first_name: String(r.name || '').split(' ')[0].slice(0, 60), username: r.username || '', lang: (r.data && r.data.lang) || 'en', active: true, last_seen: new Date().toISOString() }).then(() => { added++; }).catch((e) => console.error('sync', e.message))));
+    if (rows.length < page) break;
+  }
+  langCache = { t: 0, v: null };
+  return { added, scanned };
+}
+setTimeout(() => { syncAppUsers().then((r) => r.added && console.log('synced app users into bot_users:', r.added)).catch((e) => console.error('sync', e.message)); }, 20000).unref();
 async function setActive(chatId, active) { botSeen.delete(chatId); try { await store.patch('bot_users', chatId, { active }); } catch (e) { console.error('setActive', e.message); } }
 async function listUsers(langs) {
   const out = []; const page = 1000, want = Array.isArray(langs) && langs.length ? langs.map(String) : null;
@@ -57,7 +80,7 @@ async function langCounts() {
 }
 async function cfgGet(key, d) { try { const r = await store.get('app_config', key); return r && r.value != null ? r.value : d; } catch (e) { return d; } }
 async function cfgSet(key, value) { try { await store.put('app_config', { key, value, updated_at: new Date().toISOString() }); } catch (e) { console.error('cfgSet', e.message); } }
-const api = require('./api')({ store, TOKEN, ADMIN_KEY, tg, appUrl: (ref, tab) => appUrl(ref, tab) });
+const api = require('./api')({ store, TOKEN, ADMIN_KEY, tg, appUrl: (ref, tab) => appUrl(ref, tab), regBot });
 
 // ---------- broadcast engine ----------
 const jobs = new Map();
@@ -159,9 +182,10 @@ function json(res, code, obj) { res.writeHead(code, { 'content-type': 'applicati
 async function handleAdmin(req, res, body) {
   if (!api.isAdmin(req)) return json(res, 401, { ok: false, error: 'Wrong admin key' });
   const path = req.url.split('?')[0];
+  if (path === '/broadcast/sync') { const r = await syncAppUsers(); return json(res, 200, Object.assign({ ok: true }, r)); }
   if (path === '/broadcast/history') return json(res, 200, { ok: true, history: await cfgGet('bc_hist', []), scheduled: await cfgGet('bc_sched', []), running: [...jobs.values()].filter((j) => j.status === 'running' || j.status === 'queued') });
   if (path === '/broadcast/cancel') { let b2; try { b2 = JSON.parse(body); } catch (e) { b2 = {}; } const l = await cfgGet('bc_sched', []); await cfgSet('bc_sched', l.filter((x) => x.id !== b2.id)); return json(res, 200, { ok: true }); }
-  if (path === '/stats') { const n = await store.count('bot_users', { eq: { active: true } }).catch(() => 0); return json(res, 200, { ok: true, users: n, langs: await langCounts().catch(() => ({})), storage: useDb ? 'supabase' : 'memory (lost on restart)' }); }
+  if (path === '/stats') { const n = await store.count('bot_users', { eq: { active: true } }).catch(() => 0); const appUsers = await store.count('app_users').catch(() => 0), allBot = await store.count('bot_users').catch(() => 0); return json(res, 200, { ok: true, users: n, appUsers, botTotal: allBot, langs: await langCounts().catch(() => ({})), storage: useDb ? 'supabase' : 'memory (lost on restart)' }); }
   if (path === '/broadcast/status') { const id = new URL(req.url, 'http://x').searchParams.get('id'); const j = jobs.get(id); return j ? json(res, 200, { ok: true, job: j }) : json(res, 404, { ok: false, error: 'Unknown job' }); }
   if (path === '/broadcast') {
     let p; try { p = JSON.parse(body); } catch (e) { return json(res, 400, { ok: false, error: 'Bad JSON' }); }
@@ -231,7 +255,7 @@ const server = http.createServer((req, res) => {
   req.on('data', (c) => { body += c; if (body.length > 1e6) req.destroy(); });
   req.on('end', () => {
     if (isApi) return api.handle(req, res, path, body);
-    if (req.method === 'GET' || (req.method === 'POST' && (path === '/broadcast' || path === '/broadcast/cancel'))) return handleAdmin(req, res, body).catch((e) => json(res, 500, { ok: false, error: e.message }));
+    if (req.method === 'GET' || (req.method === 'POST' && (path === '/broadcast' || path === '/broadcast/cancel' || path === '/broadcast/sync'))) return handleAdmin(req, res, body).catch((e) => json(res, 500, { ok: false, error: e.message }));
     if (req.method === 'POST' && path === '/webhook/' + SECRET) {
       if (req.headers['x-telegram-bot-api-secret-token'] !== SECRET) { res.writeHead(403); return res.end(); }
       res.writeHead(200); res.end('ok'); // answer fast, then process

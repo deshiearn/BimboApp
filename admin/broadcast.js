@@ -79,9 +79,10 @@ function compose() {
       '<div class="l" style="margin:8px 0 0;font-size:13px;color:var(--sub)">Same row as the button above ' + sw(b.sameRow, 'row:' + i) + '</div></div>';
   }).join('');
   return '<div class="main"><div>' +
-    '<div class="cap">Audience</div><div class="grp"><div class="row"><div class="grow"><b>Who receives it</b><span class="sub">' + (n == null ? (st.statsErr ? esc(st.statsErr) : 'Loading users...') : n + ' active Telegram users') + '</span></div>' +
+    '<div class="cap">Audience</div><div class="grp"><div class="row"><div class="grow"><b>Who receives it</b><span class="sub">' + (n == null ? (st.statsErr ? esc(st.statsErr) : 'Loading users...') : n + ' can receive bot messages' + (st.stats && st.stats.appUsers ? ' &middot; ' + st.stats.appUsers + ' app users' : '')) + '</span></div>' +
     '<div class="seg" style="width:190px"><button class="' + (f.aud === 'all' ? 'on' : '') + '" data-bc="aud" data-v="all">Everyone</button><button class="' + (f.aud === 'lang' ? 'on' : '') + '" data-bc="aud" data-v="lang">By language</button></div></div>' +
     (f.aud === 'lang' ? '<div class="row"><div class="chips">' + langChips + '</div></div>' : '') + '</div>' +
+    (st.stats && st.stats.appUsers > st.stats.users ? '<div class="foot" style="margin:8px 4px 0">' + (st.stats.appUsers - st.stats.users) + ' app users are not in the bot list yet. <button class="chip" data-bc="sync">' + (st.syncing ? 'Syncing...' : 'Sync now') + '</button> Users who blocked the bot are skipped automatically.</div>' : '') +
     '<div class="cap">Message</div><div class="grp"><div class="row"><div class="seg" style="width:100%"><button class="' + (f.mode === 'message' ? 'on' : '') + '" data-bc="mode" data-v="message">Text</button><button class="' + (f.mode === 'photo' ? 'on' : '') + '" data-bc="mode" data-v="photo">Photo</button><button class="' + (f.mode === 'forward' ? 'on' : '') + '" data-bc="mode" data-v="forward">Channel post</button></div></div>' +
     (f.mode === 'forward'
       ? '<div class="row"><div class="grow"><b>Post link</b><input data-bc-in="source" placeholder="https://t.me/yourchannel/123" value="' + esc(f.source) + '"></div></div><div class="row"><div class="grow"><b>Send as copy</b><span class="sub">Hides "Forwarded from" and keeps your buttons</span></div>' + sw(f.copy, 'copy') + '</div>'
@@ -223,6 +224,7 @@ document.addEventListener('click', function (e) {
       var p = payload(); delete p.at; delete p.langs; p.test_chat_id = Number(st.testId); st.busy = true; note('Sending test...', true);
       api('/broadcast', 'POST', p).then(function () { st.busy = false; note('Test sent. Check your Telegram.', true); redraw(); }).catch(function (er3) { st.busy = false; note(er3.message, false); redraw(); }); return;
     }
+    case 'sync': st.syncing = true; redraw(); api('/broadcast/sync', 'POST', {}).then(function (r) { st.syncing = false; st.stats = null; note('Added ' + r.added + ' app users to the broadcast list.', true); loadStats(); }).catch(function (er5) { st.syncing = false; note(er5.message, false); redraw(); }); return;
     case 'reuse': { var h = st.hist.history[+v]; if (!h) return; var pl = h.payload || {}; st.f = Object.assign({}, DEF, { mode: pl.mode === 'forward' ? 'forward' : (pl.photo ? 'photo' : 'message'), text: pl.text || '', photo: pl.photo || '', source: pl.source || '', copy: pl.copy !== false, pin: !!pl.pin, silent: !!pl.silent, protect: !!pl.protect, buttons: pl.buttons || [], aud: pl.langs && pl.langs.length ? 'lang' : 'all', langs: pl.langs || [] }); st.tab = 'compose'; break; }
     case 'cancelSched': api('/broadcast/cancel', 'POST', { id: v }).then(function () { loadHist(); }).catch(function (er4) { note(er4.message, false); }); return;
     default: return;
