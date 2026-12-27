@@ -72,10 +72,10 @@ function openLink(u) {
   else if (tg && tg.openLink) tg.openLink(u);
   else window.open(u, '_blank', 'noopener');
 }
-function hue(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; }
+function hue(s) { s = String(s || "?"); var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; }
 function av(u, cls) {
   var ini = esc((u.name || '?').trim().charAt(0).toUpperCase());
-  return '<div class="av ' + (cls || '') + '" style="--h:' + hue(u.id) + '">' + (u.photo ? '<img src="' + esc(u.photo) + '" alt="">' : ini) + '</div>';
+  return '<div class="av ' + (cls || '') + '" style="--h:' + hue(u.id || u.name) + '">' + (u.photo ? '<img src="' + esc(u.photo) + '" alt="">' : ini) + '</div>';
 }
 
 /* ---------- theme / language ---------- */
