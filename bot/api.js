@@ -301,14 +301,16 @@ module.exports = function create(ctx) {
         const t0 = gameRuns.get(u.id); gameRuns.delete(u.id);
         if (!t0) return { ok: true, amount: 0, secs: 0, left: 0, capped: false, me: pub(u) };
         const day = new Date().toISOString().slice(0, 10), gd = u.gameDay && u.gameDay.d === day ? u.gameDay : { d: day, s: 0 };
-        let secs = Math.floor(Math.max(0, Math.min(num(b.secs, 0, 86400, 0), (Date.now() - t0) / 1000 + 1, 3600)));
+        // reward unit = one cactus cleared (older clients that only send secs are paid per second)
+        const el = (Date.now() - t0) / 1000;
+        let secs = b.cacti !== undefined ? Math.floor(Math.max(0, Math.min(num(b.cacti, 0, 100000, 0), el * 1.1 + 1, 4000))) : Math.floor(Math.max(0, Math.min(num(b.secs, 0, 86400, 0), el + 1, 3600)));
         let left = S.gameDailyCap > 0 ? Math.max(0, S.gameDailyCap - gd.s) : Infinity;
         const capped = secs > left; secs = Math.min(secs, left);
         const amt = r8(secs * S.gameRate);
         tick(u, c); gd.s += secs; u.gameDay = gd;
         if (amt > 0) u.pending = r8(u.pending + amt);
         await saveUser(u);
-        return { ok: true, amount: amt, secs, capped, left: S.gameDailyCap > 0 ? Math.max(0, S.gameDailyCap - gd.s) : -1, me: pub(u) };
+        return { ok: true, amount: amt, secs, cacti: secs, capped, left: S.gameDailyCap > 0 ? Math.max(0, S.gameDailyCap - gd.s) : -1, me: pub(u) };
       }
       case 'stop': tick(u, c); u.mining.active = false; await saveUser(u); return { ok: true, me: pub(u) };
       case 'convert': {

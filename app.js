@@ -513,7 +513,7 @@ function openGame2() {
     t: t, rate: s.gameRate, currency: s.currency, ad: showAd,
     api: {
       start: function () { return API.call('game_start', {}, { timeout: 30000 }); },
-      end: function (secs) { return API.call('game_end', { secs: secs }, { timeout: 30000 }).then(function (r) { if (r && r.me) { db.me = r.me; } return r; }); }
+      end: function (secs, cacti) { return API.call('game_end', { secs: secs, cacti: cacti || 0 }, { timeout: 30000 }).then(function (r) { if (r && r.me) { db.me = r.me; } return r; }); }
     },
     onEarn: function () { if (ui.tab === 'home') renderTab(); },
     onClose: function () { ui.game = false; syncBack(); renderTab(); }
