@@ -287,10 +287,10 @@ function loadMyTasks() {
 function viewInvite(u) {
   if (!db.settings.features.invite) return off();
   var s = db.settings, c = esc(s.currency), link = refUrl(u.id);
-  if (!db.refs || db.refs.total !== u.invites) { if (!db.refsBusy) { db.refsBusy = true; API.call('refs', {}, { timeout: 30000 }).then(function (r) { db.refsBusy = false; if (r && r.ok) { db.refs = r; if (ui.tab === 'invite') renderTab(); } }, function () { db.refsBusy = false; if (!db.refs) db.refs = { total: u.invites, list: [] }; }); } }
+  if (!db.refs || db.refs.total !== u.invites) { if (!db.refsBusy) { db.refsBusy = true; API.call('refs', {}, { timeout: 30000 }).then(function (r) { db.refsBusy = false; db.refs = r && r.ok ? r : { total: u.invites, list: [], err: 1 }; if (ui.tab === 'invite') renderTab(); }, function () { db.refsBusy = false; db.refs = { total: u.invites, list: [], err: 1 }; if (ui.tab === 'invite') renderTab(); }); } }
   var rl = db.refs && db.refs.list || [];
   var list = rl.length ? rl.map(function (x, i) { return '<div class="rrow">' + av(x, 'sm') + '<div class="nm">' + esc(x.name) + '<small>' + t('joined') + ' ' + new Date(x.time).toLocaleDateString() + '</small></div><div class="pt">+' + trim(s.perInvite) + '</div></div>'; }).join('')
-    : '<div class="empty" style="padding:26px 18px;text-align:center;color:var(--sub);font-size:14px;line-height:1.5">' + (db.refs ? t('no_refs', { r: trim(s.perInvite) + ' ' + s.currency }) : '...') + '</div>';
+    : '<div class="empty" style="padding:26px 18px;text-align:center;color:var(--sub);font-size:14px;line-height:1.5">' + (db.refs ? (db.refs.err ? '<button class="tb" data-a="refsRetry">' + t('retry') + '</button>' : t('no_refs', { r: trim(s.perInvite) + ' ' + s.currency })) : '...') + '</div>';
   return '<section class="card invhero ' + A() + '"><div class="em">' + ic('gift') + '</div><h3>' + t('inv_t') + '</h3><p>' + t('inv_s', { r: trim(s.perInvite) + ' ' + s.currency }) + '</p>' +
     '<div class="linkbox">' + esc(link) + '</div><div class="row"><button data-a="copy">' + ic('copy') + t('copy') + '</button><button data-a="share">' + ic('share') + t('share') + '</button></div></section>' +
     '<div class="stats ' + A() + '" style="--d:.06s"><div class="stat"><b>' + u.invites + '</b><small>' + t('invs') + '</small></div><div class="stat"><b>' + trim(u.invites * s.perInvite) + '</b><small>' + t('earned') + ' · ' + c + '</small></div></div>' +
@@ -548,6 +548,7 @@ document.addEventListener('click', function (e) {
     case 'langOk': act('prefs', { lang: ui.pick }, function () { ui.pick = null; ui.anim = true; render(); }); break;
     case 'ch': var ch = db.channels.filter(function (c) { return c.id === v; })[0]; if (ch) openLink(ch.link); ui.opened[v] = true; viewJoin(); break;
     case 'joinOk': act('join', {}, function () { ui.anim = true; render(); }); break;
+    case 'refsRetry': db.refs = null; renderTab(); break;
     case 'tab': ui.tab = v; ui.anim = true; renderTab(); break;
     case 'mine':
       if (!db.settings.features.mining) return toast(t('off'));
