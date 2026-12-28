@@ -466,7 +466,7 @@ function loadState(first) {
     var go = function () {
     if (!r.ok) return (me() && r.err !== 'auth') ? 0 : fatal(r.err);
     apply(r); render();
-    if (first) setTimeout(function () { loadGame(function () {}); }, 2500);
+    if (first) setTimeout(function () { loadGame(function () {}); }, 2500); if (first) setTimeout(askWrite, 6000);
     if (first && qs.get('tab') === 'notif' && me() && me().lang) { msgSheet(allMsgs()); markRead(); } else setTimeout(checkBroadcast, 800);
     };
     var left = wait - (Date.now() - t0); if (left > 0) setTimeout(go, left); else go();
@@ -616,6 +616,16 @@ function shareLink() {
   if (tg && tg.openTelegramLink) tg.openTelegramLink('https://t.me/share/url?url=' + encodeURIComponent(l) + '&text=' + encodeURIComponent(txt));
   else if (navigator.share) navigator.share({ title: txt, url: l }).catch(function () {});
   else copyText(l, t('copied'));
+}
+
+/* ask once a day for permission to message the user (needed for broadcasts and notifications) */
+function askWrite() {
+  try {
+    var us = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
+    if (!tg || !tg.requestWriteAccess || !us || us.allows_write_to_pm || ui.sheet || ui.game) return;
+    var last = +(localStorage.getItem('bimbo_wa') || 0); if (Date.now() - last < 864e5) return;
+    localStorage.setItem('bimbo_wa', String(Date.now())); tg.requestWriteAccess(function () {});
+  } catch (e) {}
 }
 
 /* ---------- boot ---------- */

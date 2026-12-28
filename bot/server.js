@@ -34,14 +34,26 @@ async function saveUser(u) {
   try { await store.put('bot_users', Object.assign({ last_seen: new Date().toISOString() }, u)); } catch (e) { console.error('saveUser', e.message); }
 }
 // Mini App users who never pressed /start are still reachable in most cases: remember them for broadcasts (never re-activates blocked users).
-const regSeen = new Set();
+const regSeen = new Map(); // chat -> last "can the bot write to this user" state we handled
 async function regBot(f) {
-  const chat = Number(f.id); if (!chat || regSeen.has(chat)) return;
-  regSeen.add(chat); if (regSeen.size > 50000) regSeen.clear();
+  const chat = Number(f.id); if (!chat) return;
+  const allow = f.allows_write_to_pm === true;
+  if (regSeen.get(chat) === true || (regSeen.has(chat) && regSeen.get(chat) === allow)) return;
+  regSeen.set(chat, allow); if (regSeen.size > 50000) regSeen.clear();
   try {
-    if (await store.get('bot_users', chat)) return;
-    await store.put('bot_users', { chat_id: chat, first_name: String(f.first_name || '').slice(0, 60), username: String(f.username || '').slice(0, 60), lang: String(f.language_code || 'en').slice(0, 5), active: true, last_seen: new Date().toISOString() });
+    const row = await store.get('bot_users', chat);
+    if (row) { if (allow && row.active === false) await setActive(chat, true); return; }
+    await store.put('bot_users', { chat_id: chat, first_name: String(f.first_name || '').slice(0, 60), username: String(f.username || '').slice(0, 60), lang: String(f.language_code || 'en').slice(0, 5), active: allow, last_seen: new Date().toISOString() });
   } catch (e) { console.error('regBot', e.message); }
+}
+// The user allowed the bot to message them (Mini App permission popup or /start): make them reachable for broadcasts
+async function markReachable(from, chat) {
+  const id = Number(chat); if (!id) return; regSeen.set(id, true);
+  try {
+    const row = await store.get('bot_users', id);
+    if (row) { if (row.active !== true) await setActive(id, true); return; }
+    await store.put('bot_users', { chat_id: id, first_name: String((from && from.first_name) || '').slice(0, 60), username: String((from && from.username) || '').slice(0, 60), lang: String((from && from.language_code) || 'en').slice(0, 5), active: true, last_seen: new Date().toISOString() });
+  } catch (e) { console.error('markReachable', e.message); }
 }
 async function syncAppUsers() {
   const have = new Set(), page = 1000; let added = 0, scanned = 0;
@@ -261,6 +273,7 @@ const server = http.createServer((req, res) => {
       res.writeHead(200); res.end('ok'); // answer fast, then process
       try {
         const u = JSON.parse(body);
+        if (u.message && u.message.write_access_allowed && u.message.chat) markReachable(u.message.from, u.message.chat.id);
         if (u.message) onMessage(u.message).catch((e) => console.error(e));
         if (u.my_chat_member && u.my_chat_member.chat.type === 'private') setActive(u.my_chat_member.chat.id, u.my_chat_member.new_chat_member.status === 'member');
       } catch (e) { console.error('bad update', e.message); }
