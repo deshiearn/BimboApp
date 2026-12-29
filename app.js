@@ -467,7 +467,11 @@ function loadState(first) {
     if (!r.ok) return (me() && r.err !== 'auth') ? 0 : fatal(r.err);
     apply(r); render();
     if (first) setTimeout(function () { loadGame(function () {}); }, 2500); if (first) setTimeout(askWrite, 6000);
-    if (first && qs.get('tab') === 'notif' && me() && me().lang) { msgSheet(allMsgs()); markRead(); } else setTimeout(checkBroadcast, 800);
+    var qt = qs.get('tab');
+    if (first && qt === 'notif' && me() && me().lang) { msgSheet(allMsgs()); markRead(); }
+    else if (first && qt === 'settings' && me() && me().lang) { ui.tab = 'settings'; render(); setTimeout(checkBroadcast, 800); }
+    else if (first && qt === 'game' && me() && me().lang) { setTimeout(openGame, 400); }
+    else setTimeout(checkBroadcast, 800);
     };
     var left = wait - (Date.now() - t0); if (left > 0) setTimeout(go, left); else go();
   });
@@ -602,8 +606,8 @@ function doDeposit() {
 }
 // Opens the Mini App directly: https://t.me/<bot>?startapp=ref_ID (Main Mini App) or https://t.me/<bot>/<app>?startapp=ref_ID. The server reads the id from initData start_param.
 function refUrl(id) {
-  var b = String(db.settings.botLink || '').split('?')[0].replace(/\/$/, '');
-  return b + '?startapp=ref_' + id;
+  var m = String(db.settings.botLink || '').match(/t\.me\/([^\/?#]+)/), bot = m ? m[1] : 'BimboRichBot';
+  return 'https://t.me/' + bot + '?start=ref_' + id;
 }
 function refLink() { return refUrl(me().id); }
 function copyText(l, msg) {
