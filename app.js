@@ -289,12 +289,12 @@ function viewInvite(u) {
   var s = db.settings, c = esc(s.currency), link = refUrl(u.id);
   if (!db.refs || db.refs.total !== u.invites) { if (!db.refsBusy) { db.refsBusy = true; API.call('refs', {}, { timeout: 30000 }).then(function (r) { db.refsBusy = false; db.refs = r && r.ok ? r : { total: u.invites, list: [], err: 1 }; if (ui.tab === 'invite') renderTab(); }, function () { db.refsBusy = false; db.refs = { total: u.invites, list: [], err: 1 }; if (ui.tab === 'invite') renderTab(); }); } }
   var rl = db.refs && db.refs.list || [];
-  var list = rl.length ? rl.map(function (x, i) { return '<div class="rrow">' + av(x, 'sm') + '<div class="nm">' + esc(x.name) + '<small>' + t('joined') + ' ' + new Date(x.time).toLocaleDateString() + '</small></div><div class="pt">+' + trim(s.perInvite) + '</div></div>'; }).join('')
+  var list = rl.length ? rl.map(function (x, i) { return '<div class="rrow">' + av(x, 'sm') + '<div class="nm">' + esc(x.name) + '<small>' + (x.ok === false ? t('ref_wait') : t('joined') + ' ' + new Date(x.time).toLocaleDateString()) + '</small></div><div class="pt"' + (x.ok === false ? ' style="color:var(--sub);font-weight:600"' : '') + '>' + (x.ok === false ? '...' : '+' + trim(s.perInvite)) + '</div></div>'; }).join('')
     : '<div class="empty" style="padding:26px 18px;text-align:center;color:var(--sub);font-size:14px;line-height:1.5">' + (db.refs ? (db.refs.err ? '<button class="tb" data-a="refsRetry">' + t('retry') + '</button>' : t('no_refs', { r: trim(s.perInvite) + ' ' + s.currency })) : '...') + '</div>';
   return '<section class="card invhero ' + A() + '"><div class="em">' + ic('gift') + '</div><h3>' + t('inv_t') + '</h3><p>' + t('inv_s', { r: trim(s.perInvite) + ' ' + s.currency }) + '</p>' +
     '<div class="linkbox">' + esc(link) + '</div><div class="row"><button data-a="copy">' + ic('copy') + t('copy') + '</button><button data-a="share">' + ic('share') + t('share') + '</button></div></section>' +
     '<div class="stats ' + A() + '" style="--d:.06s"><div class="stat"><b>' + u.invites + '</b><small>' + t('invs') + '</small></div><div class="stat"><b>' + trim(u.invites * s.perInvite) + '</b><small>' + t('earned') + ' · ' + c + '</small></div></div>' +
-    '<h4 class="sec">' + ic('invite', 'sm') + t('my_refs') + ' · ' + u.invites + '</h4><div class="list ' + A() + '" style="--d:.1s">' + list + '</div>';
+    '<h4 class="sec">' + ic('invite', 'sm') + t('my_refs') + ' · ' + u.invites + '</h4><p style="margin:-4px 4px 10px;font-size:13px;line-height:1.45;color:var(--sub)">' + t('ref_rule') + '</p><div class="list ' + A() + '" style="--d:.1s">' + list + '</div>';
 }
 
 function viewSettings(u) {

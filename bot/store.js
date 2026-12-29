@@ -70,7 +70,7 @@ function sbStore(url, key) {
       const m = /\/(\d+)$/.exec(r.headers.get('content-range') || ''); return m ? Number(m[1]) : 0;
     },
     async activeMiners(limit) { return (await req('app_users?data->mining->>active=eq.true&select=*&limit=' + (limit || 500))).json(); },
-    async byRef(id, limit) { return (await req('app_users?data->>refBy=eq.' + encodeURIComponent(id) + '&select=id,name,photo,created,invites&order=created.desc&limit=' + (limit || 50))).json(); },
+    async byRef(id, limit) { return (await req('app_users?data->>refBy=eq.' + encodeURIComponent(id) + '&select=id,name,photo,created,invites,refPaid:data->>refPaid&order=created.desc&limit=' + (limit || 50))).json(); },
     async stats() { const r = await req('rpc/admin_stats', { method: 'POST', body: '{}' }); return r.json(); },
   };
 }
